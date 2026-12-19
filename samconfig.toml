@@ -1,0 +1,10 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "pala-alert"
+resolve_s3 = true
+s3_prefix = "pala-alert"
+region = "ap-south-1"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "VoiceProvider=simulator DefaultWaitSeconds=15"

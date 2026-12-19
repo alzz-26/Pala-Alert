@@ -1,0 +1,172 @@
+{
+  "Comment": "Pala Alert: Field-level frost warning escalation ladder until someone confirms via Press 1",
+  "StartAt": "CallFarmerAttempt1",
+  "States": {
+    "CallFarmerAttempt1": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSecondsPath": "$.waitSeconds",
+      "Parameters": {
+        "FunctionName": "${PlaceCallFunctionArn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "stage": "farmer_attempt_1",
+          "attemptNumber": 1,
+          "alertId.$": "$.alertId",
+          "date.$": "$.date",
+          "farmerId.$": "$.farmerId",
+          "farmerName.$": "$.farmerName",
+          "targetName.$": "$.farmerName",
+          "targetPhone.$": "$.farmerPhone",
+          "village.$": "$.village",
+          "district.$": "$.district",
+          "crop.$": "$.crop",
+          "language.$": "$.language",
+          "groundMinC.$": "$.groundMinC",
+          "tminAirC.$": "$.tminAirC",
+          "riskLevel.$": "$.riskLevel"
+        }
+      },
+      "ResultPath": "$.confirmation",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.lastTimeout",
+          "Next": "CallFarmerAttempt2"
+        }
+      ],
+      "Next": "ConfirmedByFarmer"
+    },
+    "CallFarmerAttempt2": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSecondsPath": "$.waitSeconds",
+      "Parameters": {
+        "FunctionName": "${PlaceCallFunctionArn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "stage": "farmer_attempt_2",
+          "attemptNumber": 2,
+          "alertId.$": "$.alertId",
+          "date.$": "$.date",
+          "farmerId.$": "$.farmerId",
+          "farmerName.$": "$.farmerName",
+          "targetName.$": "$.farmerName",
+          "targetPhone.$": "$.farmerPhone",
+          "village.$": "$.village",
+          "district.$": "$.district",
+          "crop.$": "$.crop",
+          "language.$": "$.language",
+          "groundMinC.$": "$.groundMinC",
+          "tminAirC.$": "$.tminAirC",
+          "riskLevel.$": "$.riskLevel"
+        }
+      },
+      "ResultPath": "$.confirmation",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.lastTimeout",
+          "Next": "CallFamilyMember"
+        }
+      ],
+      "Next": "ConfirmedByFarmer"
+    },
+    "CallFamilyMember": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSecondsPath": "$.waitSeconds",
+      "Parameters": {
+        "FunctionName": "${PlaceCallFunctionArn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "stage": "family_member",
+          "attemptNumber": 3,
+          "alertId.$": "$.alertId",
+          "date.$": "$.date",
+          "farmerId.$": "$.farmerId",
+          "farmerName.$": "$.farmerName",
+          "targetName.$": "$.familyName",
+          "targetPhone.$": "$.familyPhone",
+          "village.$": "$.village",
+          "district.$": "$.district",
+          "crop.$": "$.crop",
+          "language.$": "$.language",
+          "groundMinC.$": "$.groundMinC",
+          "tminAirC.$": "$.tminAirC",
+          "riskLevel.$": "$.riskLevel"
+        }
+      },
+      "ResultPath": "$.confirmation",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.lastTimeout",
+          "Next": "CallLoudspeakerRelay"
+        }
+      ],
+      "Next": "ConfirmedByFamily"
+    },
+    "CallLoudspeakerRelay": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSecondsPath": "$.waitSeconds",
+      "Parameters": {
+        "FunctionName": "${PlaceCallFunctionArn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "stage": "loudspeaker_relay",
+          "attemptNumber": 4,
+          "alertId.$": "$.alertId",
+          "date.$": "$.date",
+          "farmerId.$": "$.farmerId",
+          "farmerName.$": "$.farmerName",
+          "targetName.$": "$.relayName",
+          "targetPhone.$": "$.relayPhone",
+          "relayType.$": "$.relayType",
+          "village.$": "$.village",
+          "district.$": "$.district",
+          "crop.$": "$.crop",
+          "language.$": "$.language",
+          "groundMinC.$": "$.groundMinC",
+          "tminAirC.$": "$.tminAirC",
+          "riskLevel.$": "$.riskLevel"
+        }
+      },
+      "ResultPath": "$.confirmation",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.lastTimeout",
+          "Next": "MarkUnreached"
+        }
+      ],
+      "Next": "ConfirmedByRelay"
+    },
+    "ConfirmedByFarmer": {
+      "Type": "Succeed"
+    },
+    "ConfirmedByFamily": {
+      "Type": "Succeed"
+    },
+    "ConfirmedByRelay": {
+      "Type": "Succeed"
+    },
+    "MarkUnreached": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MarkUnreachedFunctionArn}",
+        "Payload": {
+          "alertId.$": "$.alertId",
+          "date.$": "$.date",
+          "farmerId.$": "$.farmerId",
+          "farmerName.$": "$.farmerName",
+          "village.$": "$.village",
+          "district.$": "$.district"
+        }
+      },
+      "End": true
+    }
+  }
+}

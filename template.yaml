@@ -1,0 +1,355 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Pala Alert (Winter Hacks 2026) - Core serverless frost warning backend with
+  Open-Meteo radiative frost scoring, Step Functions waitForTaskToken escalation,
+  Amazon Polly Hindi/English voice cached in S3, and Twilio +91 delivery.
+
+Parameters:
+  VoiceProvider:
+    Type: String
+    Default: simulator
+    AllowedValues:
+      - simulator
+      - twilio
+    Description: Voice delivery channel ("simulator" for safe testing, "twilio" for live +91 calls).
+  TwilioAccountSid:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Twilio Account SID (used when VoiceProvider=twilio).
+  TwilioAuthToken:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Twilio Auth Token (used when VoiceProvider=twilio).
+  TwilioFromNumber:
+    Type: String
+    Default: ""
+    Description: Twilio outbound caller ID in E.164 format (e.g. +1xxxxxxxxxx).
+  DefaultWaitSeconds:
+    Type: Number
+    Default: 900
+    Description: Wait seconds between escalation steps (900 = 15 min prod, 15 = fast demo).
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+    CodeUri: backend/
+    Environment:
+      Variables:
+        FARMERS_TABLE: !Ref FarmersTable
+        ALERTS_TABLE: !Ref AlertsTable
+        REPORTS_TABLE: !Ref ReportsTable
+        VOICE_BUCKET: !Ref VoiceClipsBucket
+        VOICE_PROVIDER: !Ref VoiceProvider
+        TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+        TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+        TWILIO_FROM_NUMBER: !Ref TwilioFromNumber
+        DEFAULT_WAIT_SECONDS: !Ref DefaultWaitSeconds
+
+Resources:
+  # -------------------------
+  # Storage: DynamoDB + S3
+  # -------------------------
+  FarmersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-farmers"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: farmerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: farmerId
+          KeyType: HASH
+
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-alerts"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: alertId
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: alertId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: date-index
+          KeySchema:
+            - AttributeName: date
+              KeyType: HASH
+            - AttributeName: alertId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-reports"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: villageDate
+          AttributeType: S
+        - AttributeName: farmerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: villageDate
+          KeyType: HASH
+        - AttributeName: farmerId
+          KeyType: RANGE
+
+  VoiceClipsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-voice-clips-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ["*"]
+            AllowedMethods: [GET, HEAD]
+            AllowedOrigins: ["*"]
+            MaxAge: 3600
+
+  # -------------------------
+  # API Gateway (HTTP API)
+  # -------------------------
+  PalaAlertApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowHeaders: ["Content-Type", "Authorization", "X-Admin-Key"]
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+
+  # -------------------------
+  # Step Functions Escalation Ladder
+  # -------------------------
+  EscalationStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub "${AWS::StackName}-escalation"
+      Type: STANDARD
+      DefinitionUri: statemachine/escalation.asl.json
+      DefinitionSubstitutions:
+        PlaceCallFunctionArn: !GetAtt PlaceCallFunction.Arn
+        MarkUnreachedFunctionArn: !GetAtt MarkUnreachedFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref PlaceCallFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref MarkUnreachedFunction
+
+  # -------------------------
+  # Lambda Functions
+  # -------------------------
+  FrostScoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.frost_score.handler.lambda_handler
+      Timeout: 60
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref EscalationStateMachine
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FarmersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - StepFunctionsExecutionPolicy:
+            StateMachineName: !GetAtt EscalationStateMachine.Name
+      Events:
+        EveningSchedule:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "${AWS::StackName}-evening-frost-score"
+            Description: "Daily 5:30 PM IST frost risk scoring and escalation trigger"
+            ScheduleExpression: "cron(30 17 * * ? *)"
+            ScheduleExpressionTimezone: "Asia/Kolkata"
+            State: ENABLED
+        ManualTriggerApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/run-scoring
+            Method: POST
+
+  PlaceCallFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.place_call.handler.lambda_handler
+      Environment:
+        Variables:
+          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - S3CrudPolicy:
+            BucketName: !Ref VoiceClipsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - polly:SynthesizeSpeech
+              Resource: "*"
+
+  CallCallbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.call_callback.handler.lambda_handler
+      Environment:
+        Variables:
+          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
+        - S3ReadPolicy:
+            BucketName: !Ref VoiceClipsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - states:SendTaskSuccess
+                - states:SendTaskFailure
+              Resource: !Ref EscalationStateMachine
+      Events:
+        TwimlWebhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/calls/twiml
+            Method: POST
+        DtmfWebhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/calls/dtmf
+            Method: POST
+
+  MarkUnreachedFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.mark_unreached.handler.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+
+  MorningCheckinFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.morning_checkin.handler.lambda_handler
+      Environment:
+        Variables:
+          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FarmersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
+        - S3CrudPolicy:
+            BucketName: !Ref VoiceClipsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - polly:SynthesizeSpeech
+              Resource: "*"
+      Events:
+        MorningSchedule:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "${AWS::StackName}-morning-checkin"
+            Description: "Daily 7:00 AM IST ground-truth frost confirmation call"
+            ScheduleExpression: "cron(0 7 * * ? *)"
+            ScheduleExpressionTimezone: "Asia/Kolkata"
+            State: ENABLED
+        ManualCheckinApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/run-checkin
+            Method: POST
+
+  DashboardApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.dashboard_api.handler.lambda_handler
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref EscalationStateMachine
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FarmersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
+        - S3ReadPolicy:
+            BucketName: !Ref VoiceClipsBucket
+      Events:
+        GetDashboard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/dashboard
+            Method: GET
+        GetFarmers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/farmers
+            Method: GET
+        CreateFarmer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/farmers
+            Method: POST
+        UpdateFarmer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/farmers/{farmerId}
+            Method: PUT
+        GetValidation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/validation
+            Method: GET
+        GetSimulatorInbox:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/simulator/inbox
+            Method: GET
+        SeedEndpoint:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/seed
+            Method: POST
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL for Pala Alert HTTP API (set as VITE_API_BASE_URL in Amplify)
+    Value: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  EscalationStateMachineArn:
+    Description: Step Functions escalation ladder ARN
+    Value: !Ref EscalationStateMachine
+  VoiceClipsBucketName:
+    Description: S3 bucket caching Amazon Polly Hindi & Indian English MP3 clips
+    Value: !Ref VoiceClipsBucket
+  FarmersTableName:
+    Value: !Ref FarmersTable
+  AlertsTableName:
+    Value: !Ref AlertsTable
+  ReportsTableName:
+    Value: !Ref ReportsTable
