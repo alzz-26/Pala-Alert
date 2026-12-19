@@ -1,0 +1,189 @@
+"""DashboardApi Lambda: serves risk map state, farmers CRUD, simulator inbox, and validation."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from common.db import get_repository
+from common.http_utils import json_response, parse_json_body
+from common.seed_data import SEED_FARMERS
+
+VALIDATION_PATH = Path(__file__).resolve().parents[2] / "common" / "validation_jan2023.json"
+
+
+def build_dashboard_payload(date_str: str | None = None, repo: Any = None) -> dict[str, Any]:
+    repository = repo or get_repository()
+    farmers = repository.list_farmers()
+    if not farmers:
+        repository.seed_farmers(SEED_FARMERS)
+        farmers = repository.list_farmers()
+
+    all_alerts = repository.list_alerts()
+    available_dates = sorted({a.get("date", "") for a in all_alerts if a.get("date")}, reverse=True)
+    active_date = date_str or (available_dates[0] if available_dates else "")
+
+    alerts = [a for a in all_alerts if a.get("date") == active_date] if active_date else []
+    reports = repository.list_reports(date_str=active_date) if active_date else repository.list_reports()
+
+    summary = {
+        "totalFarmers": len(farmers),
+        "activeDate": active_date,
+        "availableDates": available_dates,
+        "highRisk": sum(1 for a in alerts if a.get("riskLevel") == "HIGH"),
+        "mediumRisk": sum(1 for a in alerts if a.get("riskLevel") == "MEDIUM"),
+        "confirmed": sum(1 for a in alerts if a.get("status") == "CONFIRMED"),
+        "escalating": sum(1 for a in alerts if a.get("status") in ("CALLING", "ESCALATING", "PENDING_CALL")),
+        "unreached": sum(1 for a in alerts if a.get("status") == "UNREACHED"),
+        "morningFrostYes": sum(1 for r in reports if r.get("frostObserved") is True),
+        "morningFrostNo": sum(1 for r in reports if r.get("frostObserved") is False),
+        "morningPending": sum(1 for r in reports if r.get("status") == "CALLING_CHECKIN"),
+    }
+
+    return {
+        "auth": {
+            "adminRequired": False,
+            "adminAuthenticated": True,
+            "voiceProvider": os.environ.get("VOICE_PROVIDER", "simulator").lower(),
+        },
+        "summary": summary,
+        "farmers": farmers,
+        "alerts": alerts,
+        "reports": reports,
+    }
+
+
+def build_simulator_inbox(repo: Any = None) -> dict[str, Any]:
+    repository = repo or get_repository()
+    alerts = repository.list_alerts()
+    reports = repository.list_reports()
+
+    ringing_frost = [
+        {
+            "callType": "frost",
+            "alertId": a["alertId"],
+            "farmerId": a["farmerId"],
+            "farmerName": a["farmerName"],
+            "targetName": a.get("activeTargetName") or a["farmerName"],
+            "targetPhone": a.get("activeTargetPhone") or a.get("farmerPhone", ""),
+            "stage": a.get("currentStage", "farmer_attempt_1"),
+            "attemptNumber": a.get("attempts", 1),
+            "village": a["village"],
+            "district": a["district"],
+            "crop": a["crop"],
+            "language": a.get("language", "hindi"),
+            "groundMinC": a.get("groundMinC", 0.0),
+            "tminAirC": a.get("tminAirC", 0.0),
+            "audioUrl": a.get("activeAudioUrl", ""),
+            "transcript": a.get("activeTranscript", ""),
+            "provider": a.get("activeProvider", "simulator"),
+            "clipSource": a.get("activeClipSource", ""),
+            "lastAttemptAt": a.get("lastAttemptAt", ""),
+        }
+        for a in alerts
+        if a.get("status") in ("CALLING", "ESCALATING")
+    ]
+
+    ringing_checkin = [
+        {
+            "callType": "checkin",
+            "alertId": f"{r['farmerId']}#{r['date']}",
+            "farmerId": r["farmerId"],
+            "farmerName": r["farmerName"],
+            "targetName": r["farmerName"],
+            "targetPhone": r.get("phone", ""),
+            "stage": "morning_checkin",
+            "village": r["village"],
+            "district": r.get("district", ""),
+            "date": r["date"],
+            "language": r.get("language", "hindi"),
+            "audioUrl": r.get("audioUrl", ""),
+            "transcript": r.get("transcript", ""),
+        }
+        for r in reports
+        if r.get("status") == "CALLING_CHECKIN"
+    ]
+
+    return {"calls": ringing_frost + ringing_checkin}
+
+
+def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = None) -> dict[str, Any]:
+    method = (event.get("requestContext", {}).get("http", {}).get("method") or "GET").upper()
+    path = event.get("rawPath") or event.get("path") or ""
+    query = event.get("queryStringParameters") or {}
+    path_params = event.get("pathParameters") or {}
+    repo = repo_override or get_repository()
+
+    if path.endswith("/api/dashboard") and method == "GET":
+        return json_response(200, build_dashboard_payload(date_str=query.get("date"), repo=repo))
+
+    if path.endswith("/api/farmers") and method == "GET":
+        return json_response(200, {"farmers": repo.list_farmers()})
+
+    if path.endswith("/api/farmers") and method == "POST":
+        body = parse_json_body(event)
+        existing = repo.list_farmers()
+        farmer_id = body.get("farmerId") or f"F{len(existing) + 1:03d}"
+        farmer = {
+            "farmerId": farmer_id,
+            "name": body.get("name", "New Farmer"),
+            "phone": body.get("phone", "+919800000999"),
+            "language": body.get("language", "hindi"),
+            "village": body.get("village", "Kartarpur"),
+            "district": body.get("district", "Jalandhar"),
+            "state": body.get("state", "Punjab"),
+            "crop": body.get("crop", "potato"),
+            "lat": float(body.get("lat", 31.4414)),
+            "lon": float(body.get("lon", 75.4981)),
+            "familyName": body.get("familyName", "Family Contact"),
+            "familyPhone": body.get("familyPhone", body.get("phone", "+919800000999")),
+            "relayType": body.get("relayType", "Gurdwara Granthi"),
+            "relayName": body.get("relayName", "Village Loudspeaker Contact"),
+            "relayPhone": body.get("relayPhone", body.get("phone", "+919800000999")),
+        }
+        repo.put_farmer(farmer)
+        return json_response(201, {"farmer": farmer})
+
+    if "/api/farmers/" in path and method == "PUT":
+        farmer_id = path_params.get("farmerId") or path.rstrip("/").split("/")[-1]
+        current = repo.get_farmer(farmer_id)
+        if not current:
+            return json_response(404, {"error": f"Farmer {farmer_id} not found"})
+        updates = parse_json_body(event)
+        for field in (
+            "name",
+            "phone",
+            "language",
+            "village",
+            "district",
+            "crop",
+            "familyName",
+            "familyPhone",
+            "relayType",
+            "relayName",
+            "relayPhone",
+        ):
+            if field in updates and updates[field] is not None:
+                current[field] = updates[field]
+        if "lat" in updates:
+            current["lat"] = float(updates["lat"])
+        if "lon" in updates:
+            current["lon"] = float(updates["lon"])
+        repo.put_farmer(current)
+        return json_response(200, {"farmer": current})
+
+    if path.endswith("/api/validation") and method == "GET":
+        if VALIDATION_PATH.exists():
+            return json_response(200, json.loads(VALIDATION_PATH.read_text(encoding="utf-8")))
+        return json_response(404, {"error": "Validation file not generated yet"})
+
+    if path.endswith("/api/simulator/inbox") and method == "GET":
+        return json_response(200, build_simulator_inbox(repo=repo))
+
+    if path.endswith("/api/seed") and method == "POST":
+        count = repo.seed_farmers(SEED_FARMERS)
+        return json_response(200, {"seeded": count})
+
+    return json_response(404, {"error": f"Route not found: {method} {path}"})

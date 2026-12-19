@@ -1,0 +1,174 @@
+"""CallCallback Lambda: handles Twilio TwiML and Press-1/Press-2 confirmation callbacks."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+from urllib.parse import urlencode
+
+from common.db import get_repository
+from common.http_utils import json_response, parse_form_or_json, xml_response
+from common.voice import (
+    build_confirmation_twiml,
+    build_twiml_response,
+    render_script,
+    resolve_audio_clip,
+)
+
+
+def _complete_step_function_task(task_token: str, output: dict[str, Any]) -> bool:
+    if not task_token or os.environ.get("PALA_LOCAL_MODE") == "1":
+        return True
+
+    import boto3
+    from botocore.exceptions import ClientError
+
+    sfn = boto3.client("stepfunctions", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+    try:
+        sfn.send_task_success(taskToken=task_token, output=json.dumps(output))
+        return True
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in ("TaskTimedOut", "InvalidToken", "TaskDoesNotExist"):
+            return False
+        raise
+
+
+def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
+    repository = repo or get_repository()
+    alert_id = query.get("alertId", "")
+    stage = query.get("stage", "farmer_attempt_1")
+    call_type = query.get("callType", "frost")
+    farmer_id = query.get("farmerId", "")
+    date_str = query.get("date", "")
+
+    alert = repository.get_alert(alert_id) if alert_id else None
+    farmer_name = (alert or {}).get("farmerName", "Kisan")
+    target_name = (alert or {}).get("activeTargetName") or farmer_name
+    village = query.get("village") or (alert or {}).get("village", "")
+    crop = query.get("crop") or (alert or {}).get("crop", "potato")
+    language = query.get("language") or (alert or {}).get("language", "hindi")
+    ground_min_c = float((alert or {}).get("groundMinC", 0.0))
+
+    script_stage = "morning_checkin" if call_type == "checkin" else stage
+    clip_key, script_text = render_script(
+        language=language,
+        stage=script_stage,
+        crop=crop,
+        farmer_name=farmer_name,
+        target_name=target_name,
+        village=village,
+        ground_min_c=ground_min_c,
+    )
+    audio_url = (alert or {}).get("activeAudioUrl") or None
+    if not audio_url or call_type == "checkin":
+        audio_url, _ = resolve_audio_clip(language=language, clip_key=clip_key, script_text=script_text)
+
+    api_base = os.environ.get("PUBLIC_API_BASE_URL", "").rstrip("/")
+    dtmf_query = urlencode(
+        {
+            "alertId": alert_id,
+            "stage": stage,
+            "callType": call_type,
+            "language": language,
+            "farmerId": farmer_id,
+            "village": village,
+            "date": date_str,
+        }
+    )
+    dtmf_url = f"{api_base}/api/calls/dtmf?{dtmf_query}"
+    xml_body = build_twiml_response(
+        dtmf_action_url=dtmf_url,
+        script_text=script_text,
+        audio_url=audio_url,
+        call_type=call_type,
+        language=language,
+    )
+    return xml_response(200, xml_body)
+
+
+def handle_dtmf(
+    body: dict[str, Any],
+    query: dict[str, Any],
+    is_twilio_form: bool,
+    repo: Any = None,
+    task_completer: Any = None,
+) -> dict[str, Any]:
+    repository = repo or get_repository()
+    digit = str(body.get("Digits") or body.get("digit") or "").strip()
+    alert_id = str(body.get("alertId") or query.get("alertId") or "").strip()
+    call_type = str(body.get("callType") or query.get("callType") or "frost").strip()
+    stage = str(body.get("stage") or query.get("stage") or "").strip()
+    language = str(body.get("language") or query.get("language") or "hindi").strip()
+
+    if call_type == "checkin":
+        farmer_id = str(body.get("farmerId") or query.get("farmerId") or "")
+        village = str(body.get("village") or query.get("village") or "")
+        date_str = str(body.get("date") or query.get("date") or "")
+        farmer = repository.get_farmer(farmer_id) if farmer_id else None
+        lang = (farmer or {}).get("language", language)
+        frost_observed = digit == "1"
+        report = repository.save_morning_report(
+            village=village or (farmer or {}).get("village", "Unknown"),
+            district=(farmer or {}).get("district", ""),
+            date_str=date_str,
+            farmer_id=farmer_id,
+            farmer_name=(farmer or {}).get("name", farmer_id),
+            frost_observed=frost_observed,
+            lat=float((farmer or {}).get("lat", 0.0)),
+            lon=float((farmer or {}).get("lon", 0.0)),
+            status="REPORTED",
+            phone=(farmer or {}).get("phone", ""),
+            language=lang,
+        )
+        if is_twilio_form:
+            return xml_response(200, build_confirmation_twiml(digit, call_type="checkin", language=lang))
+        return json_response(200, {"status": "REPORTED", "frostObserved": frost_observed, "report": report})
+
+    alert = repository.get_alert(alert_id) if alert_id else None
+    lang = (alert or {}).get("language", language)
+    if not alert:
+        if is_twilio_form:
+            return xml_response(200, build_confirmation_twiml(digit, call_type="frost", language=lang))
+        return json_response(404, {"error": f"Alert {alert_id} not found"})
+
+    if digit != "1":
+        if is_twilio_form:
+            return xml_response(200, build_confirmation_twiml(digit, call_type="frost", language=lang))
+        return json_response(200, {"status": alert.get("status"), "message": "Press 1 to confirm"})
+
+    task_token = alert.get("activeTaskToken", "")
+    confirmed_by = body.get("responderName") or alert.get("activeTargetName") or alert.get("farmerName")
+    updated = repository.confirm_alert(
+        alert_id=alert_id,
+        stage=stage or alert.get("currentStage"),
+        confirmed_by=confirmed_by,
+        digit=digit,
+    )
+
+    sfn_output = {
+        "alertId": alert_id,
+        "confirmed": True,
+        "confirmedBy": confirmed_by,
+        "stage": (updated or {}).get("confirmedStage"),
+        "digit": digit,
+    }
+    if task_completer:
+        task_completer(task_token, sfn_output)
+    else:
+        _complete_step_function_task(task_token, sfn_output)
+
+    if is_twilio_form:
+        return xml_response(200, build_confirmation_twiml(digit, call_type="frost", language=lang))
+    return json_response(200, {"status": "CONFIRMED", "alert": updated})
+
+
+def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+    path = event.get("rawPath") or event.get("path") or ""
+    query = event.get("queryStringParameters") or {}
+
+    if path.endswith("/twiml"):
+        return handle_twiml(query)
+
+    body, is_form = parse_form_or_json(event)
+    return handle_dtmf(body=body, query=query, is_twilio_form=is_form)
