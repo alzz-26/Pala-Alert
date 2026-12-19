@@ -11,6 +11,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.sax.saxutils import escape
 
+from common.security import get_twilio_credentials, is_number_allowed_for_twilio
+
 # Native Amazon Polly India voice scripts:
 #   - hindi   -> Amazon Polly Kajal (Neural, hi-IN) with Aditi standard fallback
 #   - english -> Amazon Polly Kajal (Neural, en-IN) with Aditi standard fallback
@@ -325,15 +327,17 @@ def place_outbound_call(
     )
 
     provider_pref = os.environ.get("VOICE_PROVIDER", "simulator").lower()
-    sid = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
-    token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
-    from_number = os.environ.get("TWILIO_FROM_NUMBER", "").strip()
+    twilio = get_twilio_credentials() if provider_pref == "twilio" else {}
+    sid = twilio.get("accountSid", "")
+    token = twilio.get("authToken", "")
+    from_number = twilio.get("fromNumber", "")
     api_base = os.environ.get("PUBLIC_API_BASE_URL", "").rstrip("/")
 
     can_dial_twilio = (
         provider_pref == "twilio"
         and bool(sid and token and from_number and api_base)
         and not is_placeholder_phone(to_phone)
+        and is_number_allowed_for_twilio(to_phone)
         and os.environ.get("PALA_LOCAL_MODE") != "1"
     )
 
