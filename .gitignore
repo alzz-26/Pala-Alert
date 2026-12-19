@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Node / React
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+
+# AWS SAM / Local
+.aws-sam/
+.env
+*.local.json
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
