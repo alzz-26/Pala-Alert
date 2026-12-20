@@ -41,7 +41,14 @@ function statusBadge(alert) {
   }
 }
 
-export default function EscalationBoard({ alerts, reports, canManage = false, onOpenPhone, onQuickConfirm }) {
+export default function EscalationBoard({
+  alerts,
+  reports,
+  canManage = false,
+  onOpenPhone,
+  onQuickConfirm,
+  onQuickCheckin,
+}) {
   const [districtFilter, setDistrictFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
@@ -95,7 +102,66 @@ export default function EscalationBoard({ alerts, reports, canManage = false, on
       </div>
 
       <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
-        {filtered.length === 0 ? (
+        {filtered.length === 0 && reports.length > 0 ? (
+          reports.map((report) => {
+            const hasReported = typeof report.frostObserved === 'boolean';
+            const isCallingCheckin = report.status === 'CALLING_CHECKIN' && !hasReported;
+            return (
+              <div key={`${report.farmerId}-${report.date}`} className="p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-sm text-slate-900">{report.farmerName}</span>
+                    <span className="text-xs text-slate-500">
+                      {report.village}
+                      {report.district ? `, ${report.district}` : ''}
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                      7 AM Check-in · {report.date}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {isCallingCheckin && (
+                    <>
+                      <span className="px-2 py-0.5 rounded font-semibold text-[11px] bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
+                        7 AM Check-in Ringing...
+                      </span>
+                      {canManage && onQuickCheckin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onQuickCheckin(report, '1')}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                          >
+                            Frost: Yes (1)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onQuickCheckin(report, '2')}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                          >
+                            No Frost (2)
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                  {hasReported && (
+                    <span
+                      className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                        report.frostObserved
+                          ? 'bg-red-100 text-red-800 border border-red-200'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      7 AM Report: {report.frostObserved ? 'Frost Hit (Yes)' : 'No Frost'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        ) : filtered.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             No alerts yet for this filter. Click <strong>Run 6 PM Frost Alert</strong> above to score fields
             and start the escalation ladder.
@@ -229,16 +295,42 @@ export default function EscalationBoard({ alerts, reports, canManage = false, on
                     )}
                   </div>
 
-                  {report && report.frostObserved !== null && (
+                  {report && typeof report.frostObserved === 'boolean' && (
                     <span
-                      className={`px-2 py-0.5 rounded font-semibold ${
+                      className={`px-2 py-0.5 rounded font-semibold border ${
                         report.frostObserved
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-emerald-100 text-emerald-800'
+                          ? 'bg-red-100 text-red-800 border-red-200'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
                       }`}
                     >
                       7 AM Report: {report.frostObserved ? 'Frost Hit (Yes)' : 'No Frost'}
                     </span>
+                  )}
+
+                  {report && typeof report.frostObserved !== 'boolean' && report.status === 'CALLING_CHECKIN' && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 rounded font-semibold bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
+                        7 AM Check-in Ringing...
+                      </span>
+                      {canManage && onQuickCheckin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onQuickCheckin(report, '1')}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                          >
+                            Frost: Yes (1)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onQuickCheckin(report, '2')}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                          >
+                            No Frost (2)
+                          </button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

@@ -71,7 +71,8 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
       const report = reportByFarmer.get(farmer.farmerId);
       const style = markerStyle(alert);
 
-      const hasGroundReport = report && report.frostObserved !== null && report.frostObserved !== undefined;
+      const hasGroundReport = report && typeof report.frostObserved === 'boolean';
+      const isCallingCheckin = report && !hasGroundReport && report.status === 'CALLING_CHECKIN';
 
       if (hasGroundReport) {
         L.circleMarker([farmer.lat, farmer.lon], {
@@ -81,6 +82,16 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
           weight: 2.5,
           opacity: 0.95,
           dashArray: '4 3',
+          interactive: false,
+        }).addTo(layer);
+      } else if (isCallingCheckin) {
+        L.circleMarker([farmer.lat, farmer.lon], {
+          radius: style.radius + 5,
+          fill: false,
+          color: '#f59e0b',
+          weight: 2,
+          opacity: 0.85,
+          dashArray: '3 3',
           interactive: false,
         }).addTo(layer);
       }
@@ -98,7 +109,9 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
         ? `<div style="margin-top:6px;padding:3px 6px;border-radius:4px;font-size:11px;font-weight:600;background:${
             report.frostObserved ? '#fee2e2;color:#991b1b' : '#dcfce7;color:#166534'
           }">7 AM Ground Report: ${report.frostObserved ? 'Frost Observed (Yes)' : 'No Frost'}</div>`
-        : '';
+        : isCallingCheckin
+          ? `<div style="margin-top:6px;padding:3px 6px;border-radius:4px;font-size:11px;font-weight:600;background:#fef3c7;color:#92400e">7 AM Check-in: Calling farmer...</div>`
+          : '';
 
       const html = `
         <div style="min-width:190px;font-family:system-ui,sans-serif">

@@ -267,6 +267,9 @@ class DynamoRepository:
     def list_reports(self, date_str: str | None = None) -> list[dict[str, Any]]:
         resp = self.reports.scan()
         items = from_dynamo(resp.get("Items", []))
+        for item in items:
+            if "frostObserved" not in item:
+                item["frostObserved"] = None
         if date_str:
             items = [item for item in items if item.get("date") == date_str]
         return sorted(items, key=lambda x: (x.get("village", ""), x.get("farmerId", "")))

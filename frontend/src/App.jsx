@@ -52,6 +52,7 @@ export default function App() {
       unreached: 0,
       morningFrostYes: 0,
       morningFrostNo: 0,
+      morningPending: 0,
     },
     farmers: [],
     alerts: [],
@@ -138,9 +139,9 @@ export default function App() {
       const res = await runMorningCheckin(target);
       await loadAll(target);
       setStatusNote(
-        `7 AM Morning Check-in triggered for ${res.date}: ${res.checkinCallsPlaced} ground-truth check-in calls placed ("Press 1 for frost, 2 for no frost").`
+        `7 AM Morning Check-in triggered for ${res.date}: ${res.checkinCallsPlaced} ground-truth check-in calls placed ("Press 1 for frost, 2 for no frost"). Watching live for responses...`
       );
-      setTab('phone');
+      setTab('dashboard');
     } catch (err) {
       if (err.status === 401) setShowAdminPrompt(true);
       setErrorMsg(err.message);
@@ -182,6 +183,25 @@ export default function App() {
         responderName: alert.activeTargetName || alert.farmerName,
       });
       await loadAll(dashboard.summary.activeDate);
+    } catch (err) {
+      if (err.status === 401) setShowAdminPrompt(true);
+      setErrorMsg(err.message);
+    }
+  };
+
+  const handleQuickCheckin = async (report, digit) => {
+    try {
+      await sendDtmfPress({
+        alertId: `${report.farmerId}#${report.date || dashboard.summary.activeDate}`,
+        digit,
+        callType: 'checkin',
+        farmerId: report.farmerId,
+        village: report.village,
+        date: report.date || dashboard.summary.activeDate,
+        stage: 'morning_checkin',
+        responderName: report.farmerName,
+      });
+      await loadAll(report.date || dashboard.summary.activeDate);
     } catch (err) {
       if (err.status === 401) setShowAdminPrompt(true);
       setErrorMsg(err.message);
@@ -450,8 +470,13 @@ export default function App() {
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm col-span-2 sm:col-span-1">
-            <div className="text-[11px] font-semibold uppercase text-slate-500">
-              7 AM Frost Reports
+            <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center justify-between">
+              <span>7 AM Frost Reports</span>
+              {!loading && summary.morningPending > 0 && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 animate-pulse">
+                  {summary.morningPending} live
+                </span>
+              )}
             </div>
             <div className="text-2xl font-extrabold text-slate-900 mt-1">
               {loading ? (
@@ -463,7 +488,11 @@ export default function App() {
                 </>
               )}
             </div>
-            <div className="text-[11px] text-slate-400">Ground-truth calibration</div>
+            <div className="text-[11px] text-slate-400">
+              {!loading && summary.morningPending > 0
+                ? `${summary.morningPending} check-in call(s) ringing live`
+                : 'Ground-truth calibration'}
+            </div>
           </div>
         </div>
 
@@ -484,6 +513,7 @@ export default function App() {
                 canManage={canManage}
                 onOpenPhone={handleOpenPhone}
                 onQuickConfirm={handleQuickConfirm}
+                onQuickCheckin={handleQuickCheckin}
               />
             </div>
           </div>

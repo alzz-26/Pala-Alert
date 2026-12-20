@@ -34,11 +34,16 @@ def build_dashboard_payload(
         farmers = repository.list_farmers()
 
     all_alerts = repository.list_alerts()
-    available_dates = sorted({a.get("date", "") for a in all_alerts if a.get("date")}, reverse=True)
+    all_reports = repository.list_reports()
+    available_dates = sorted(
+        {a.get("date", "") for a in all_alerts if a.get("date")}
+        | {r.get("date", "") for r in all_reports if r.get("date")},
+        reverse=True,
+    )
     active_date = date_str or (available_dates[0] if available_dates else "")
 
     alerts = [a for a in all_alerts if a.get("date") == active_date] if active_date else []
-    reports = repository.list_reports(date_str=active_date) if active_date else repository.list_reports()
+    reports = [r for r in all_reports if r.get("date") == active_date] if active_date else all_reports
 
     summary = {
         "totalFarmers": len(farmers),
