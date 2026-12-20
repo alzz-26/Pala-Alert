@@ -226,12 +226,19 @@ Resources:
     Properties:
       Handler: lambdas.call_callback.handler.lambda_handler
       Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FarmersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref AlertsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ReportsTable
-        - S3ReadPolicy:
+        - S3CrudPolicy:
             BucketName: !Ref VoiceClipsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - polly:SynthesizeSpeech
+              Resource: "*"
         - Statement:
             - Effect: Allow
               Action:

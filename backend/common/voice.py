@@ -5,13 +5,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.sax.saxutils import escape
 
 from common.security import get_api_base_url, get_twilio_credentials, is_number_allowed_for_twilio
+
+logger = logging.getLogger(__name__)
 
 # Native Amazon Polly India voice scripts:
 #   - hindi   -> Amazon Polly Kajal (Neural, hi-IN) with Aditi standard fallback
@@ -342,31 +346,26 @@ def place_outbound_call(
     )
 
     if can_dial_twilio:
-        dtmf_query = urlencode(
+        # Twilio free trial accounts reject inline `Twiml` and `Timeout` parameters (HTTP 400).
+        # Passing only To, From, and our HMAC-verified /api/calls/twiml Url works on both trial and paid accounts.
+        twiml_query = urlencode(
             {
                 "alertId": alert_id,
                 "stage": stage,
                 "callType": call_type,
                 "language": norm_lang,
-                "farmerId": farmer_id,
+                "crop": crop,
                 "village": village,
+                "farmerId": farmer_id,
                 "date": date_str,
             }
         )
-        dtmf_url = f"{api_base}/api/calls/dtmf?{dtmf_query}"
-        twiml = build_twiml_response(
-            dtmf_action_url=dtmf_url,
-            script_text=script_text,
-            audio_url=audio_url,
-            call_type=call_type,
-            language=norm_lang,
-        )
+        twiml_url = f"{api_base}/api/calls/twiml?{twiml_query}"
         payload = urlencode(
             {
                 "To": to_phone,
                 "From": from_number,
-                "Twiml": twiml,
-                "Timeout": "25",
+                "Url": twiml_url,
             }
         ).encode("utf-8")
 
@@ -391,7 +390,20 @@ def place_outbound_call(
                     "transcript": script_text,
                     "clipKey": clip_key,
                 }
+        except HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            logger.warning("Twilio Calls.json failed (HTTP %s): %s", exc.code, err_body)
+            return {
+                "provider": "simulator_fallback",
+                "callSid": f"SIM-FALLBACK-{alert_id}-{stage}",
+                "audioUrl": audio_url,
+                "clipSource": clip_source,
+                "transcript": script_text,
+                "clipKey": clip_key,
+                "twilioError": f"HTTP {exc.code}: {err_body}",
+            }
         except Exception as exc:
+            logger.warning("Twilio Calls.json error: %s", exc)
             return {
                 "provider": "simulator_fallback",
                 "callSid": f"SIM-FALLBACK-{alert_id}-{stage}",
