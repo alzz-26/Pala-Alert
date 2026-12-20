@@ -225,4 +225,23 @@ def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = No
         count = repo.seed_farmers(SEED_FARMERS)
         return json_response(200, {"seeded": count})
 
+    if path.endswith("/api/reset") and method == "POST":
+        if not is_admin:
+            return json_response(401, {"error": "Admin API key required to reset demo state"})
+        stopped = 0
+        sfn_arn = os.environ.get("STATE_MACHINE_ARN", "")
+        if sfn_arn and os.environ.get("PALA_LOCAL_MODE") != "1":
+            try:
+                import boto3
+
+                sfn = boto3.client("stepfunctions", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+                running = sfn.list_executions(stateMachineArn=sfn_arn, statusFilter="RUNNING", maxResults=50)
+                for exe in running.get("executions", []):
+                    sfn.stop_execution(executionArn=exe["executionArn"], cause="Demo reset by admin")
+                    stopped += 1
+            except Exception:  # noqa: BLE001
+                pass
+        cleared = repo.clear_alerts_and_reports()
+        return json_response(200, {"status": "RESET", "stoppedExecutions": stopped, **cleared})
+
     return json_response(404, {"error": f"Route not found: {method} {path}"})

@@ -271,6 +271,18 @@ class DynamoRepository:
             items = [item for item in items if item.get("date") == date_str]
         return sorted(items, key=lambda x: (x.get("village", ""), x.get("farmerId", "")))
 
+    def clear_alerts_and_reports(self) -> dict[str, int]:
+        """Delete all alerts and morning reports for a clean demo reset (keeps Farmers intact)."""
+        deleted_alerts = 0
+        for item in self.list_alerts():
+            self.alerts.delete_item(Key={"alertId": item["alertId"]})
+            deleted_alerts += 1
+        deleted_reports = 0
+        for item in self.list_reports():
+            self.reports.delete_item(Key={"villageDate": item["villageDate"], "farmerId": item["farmerId"]})
+            deleted_reports += 1
+        return {"deletedAlerts": deleted_alerts, "deletedReports": deleted_reports}
+
 
 class InMemoryRepository:
     """In-memory drop-in repository mirroring DynamoRepository for local dev and unit tests."""
@@ -461,6 +473,13 @@ class InMemoryRepository:
         if date_str:
             items = [r for r in items if r.get("date") == date_str]
         return sorted(items, key=lambda x: (x.get("village", ""), x.get("farmerId", "")))
+
+    def clear_alerts_and_reports(self) -> dict[str, int]:
+        deleted_alerts = len(self._alerts)
+        deleted_reports = len(self._reports)
+        self._alerts.clear()
+        self._reports.clear()
+        return {"deletedAlerts": deleted_alerts, "deletedReports": deleted_reports}
 
 
 _DEFAULT_LOCAL_REPO = InMemoryRepository()

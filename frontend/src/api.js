@@ -92,6 +92,13 @@ export function runMorningCheckin(targetDate) {
   });
 }
 
+export function resetDemoState() {
+  return request('/api/reset', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export function sendDtmfPress({ alertId, digit, callType = 'frost', farmerId, village, date, responderName, stage }) {
   return request('/api/calls/dtmf', {
     method: 'POST',

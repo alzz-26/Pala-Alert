@@ -345,6 +345,14 @@ Resources:
             TableName: !Ref ReportsTable
         - S3ReadPolicy:
             BucketName: !Ref VoiceClipsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+                - states:StopExecution
+              Resource:
+                - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-escalation"
+                - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}-escalation:*"
       Events:
         GetDashboard:
           Type: HttpApi
@@ -387,6 +395,12 @@ Resources:
           Properties:
             ApiId: !Ref PalaAlertApi
             Path: /api/seed
+            Method: POST
+        ResetEndpoint:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaAlertApi
+            Path: /api/reset
             Method: POST
 
 Outputs:

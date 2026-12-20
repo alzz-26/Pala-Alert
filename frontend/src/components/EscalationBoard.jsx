@@ -119,6 +119,9 @@ export default function EscalationBoard({ alerts, reports, canManage = false, on
                       <span className="text-[11px] uppercase tracking-wide font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                         {alert.crop} · {alert.language}
                       </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                        6 PM {alert.mode === 'replay' ? 'Replay' : 'Live'} · {alert.date}
+                      </span>
                       {alert.caughtOnlyByPala && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
                           Missed by 4°C SMS!

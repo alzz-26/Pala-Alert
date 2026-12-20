@@ -19,6 +19,7 @@ import {
   fetchValidation,
   getAdminKey,
   getApiBase,
+  resetDemoState,
   runFrostScoring,
   runMorningCheckin,
   sendDtmfPress,
@@ -35,7 +36,7 @@ import FarmersManager from './components/FarmersManager.jsx';
 export default function App() {
   const [tab, setTab] = useState('dashboard');
   const [mode, setMode] = useState('replay');
-  const [waitSeconds, setWaitSeconds] = useState(15);
+  const [waitSeconds, setWaitSeconds] = useState(60);
   const [dashboard, setDashboard] = useState({
     auth: {
       adminRequired: true,
@@ -62,6 +63,8 @@ export default function App() {
   const [selectedCallId, setSelectedCallId] = useState(null);
   const [runningScore, setRunningScore] = useState(false);
   const [runningCheckin, setRunningCheckin] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showAdminPrompt, setShowAdminPrompt] = useState(false);
   const [adminInput, setAdminInput] = useState(getAdminKey());
@@ -100,6 +103,7 @@ export default function App() {
   const handleRunScoring = async () => {
     setRunningScore(true);
     setErrorMsg('');
+    setStatusNote('');
     try {
       const res = await runFrostScoring({
         mode,
@@ -108,6 +112,15 @@ export default function App() {
         force: true,
       });
       await loadAll(res.date);
+      if (res.escalationsStarted === 0) {
+        setStatusNote(
+          `6 PM Scoring complete for ${res.date} (${mode === 'live' ? 'Live Tonight' : 'Replay'}): 0 HIGH frost risk fields tonight (all ${res.farmersScored} fields SAFE — no calls triggered). Switch to "Replay: Jan 16, 2023 Frost" to demo live frost calls.`
+        );
+      } else {
+        setStatusNote(
+          `6 PM Frost Alert triggered for ${res.date} (${mode === 'replay' ? 'Jan 2023 Replay' : 'Live Tonight'}): ${res.highRiskCount} HIGH risk fields → ${res.escalationsStarted} Step Functions escalations started (${waitSeconds}s step timeout).`
+        );
+      }
     } catch (err) {
       if (err.status === 401) setShowAdminPrompt(true);
       setErrorMsg(err.message);
@@ -119,15 +132,38 @@ export default function App() {
   const handleRunCheckin = async () => {
     setRunningCheckin(true);
     setErrorMsg('');
+    setStatusNote('');
     try {
-      await runMorningCheckin(dashboard.summary.activeDate || '2023-01-16');
-      await loadAll(dashboard.summary.activeDate);
+      const target = dashboard.summary.activeDate || '2023-01-16';
+      const res = await runMorningCheckin(target);
+      await loadAll(target);
+      setStatusNote(
+        `7 AM Morning Check-in triggered for ${res.date}: ${res.checkinCallsPlaced} ground-truth check-in calls placed ("Press 1 for frost, 2 for no frost").`
+      );
       setTab('phone');
     } catch (err) {
       if (err.status === 401) setShowAdminPrompt(true);
       setErrorMsg(err.message);
     } finally {
       setRunningCheckin(false);
+    }
+  };
+
+  const handleResetDemo = async () => {
+    setResetting(true);
+    setErrorMsg('');
+    setStatusNote('');
+    try {
+      const res = await resetDemoState();
+      await loadAll('');
+      setStatusNote(
+        `Demo reset complete: stopped ${res.stoppedExecutions || 0} running Step Functions escalation(s) and cleared ${res.deletedAlerts || 0} old alert(s) & ${res.deletedReports || 0} report(s). Your farmer phone numbers are preserved.`
+      );
+    } catch (err) {
+      if (err.status === 401) setShowAdminPrompt(true);
+      setErrorMsg(err.message);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -336,6 +372,19 @@ export default function App() {
           </div>
         )}
 
+        {statusNote && (
+          <div className="bg-sky-50 border border-sky-200 text-sky-900 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-3">
+            <span>{statusNote}</span>
+            <button
+              type="button"
+              onClick={() => setStatusNote('')}
+              className="text-sky-700 hover:text-sky-950 font-bold text-xs cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         <ControlBar
           mode={mode}
           setMode={setMode}
@@ -343,10 +392,14 @@ export default function App() {
           setWaitSeconds={setWaitSeconds}
           runningScore={runningScore}
           runningCheckin={runningCheckin}
+          resetting={resetting}
           onRunScoring={handleRunScoring}
           onRunCheckin={handleRunCheckin}
+          onResetDemo={handleResetDemo}
           onRefresh={() => loadAll(dashboard.summary.activeDate)}
           activeDate={summary.activeDate}
+          availableDates={summary.availableDates || []}
+          onSelectDate={(d) => loadAll(d)}
           canManage={canManage}
           onRequestUnlock={() => setShowAdminPrompt(true)}
           loading={loading}
