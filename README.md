@@ -4,6 +4,9 @@
 
 Built for **Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
 
+- **Live Dashboard (AWS Amplify, public view-only):** https://pala-alert.amplify.app/
+- **GitHub Repository:** https://github.com/alzz-26/Pala-Alert
+
 > In January 2023, a few nights of ground frost destroyed up to 80% of the potato crop in parts of Punjab and damaged about a quarter of Rajasthan's sown mustard. A single light irrigation the evening before reduces the damage. Farmers don't lack the remedy; they lack a warning in time. Pala Alert calls them at 6 PM in Hindi or Indian English and keeps escalating until someone presses 1.
 
 ---
@@ -153,7 +156,7 @@ py scripts/seed_dynamodb.py --region ap-south-1 --farmers-table pala-alert-farme
 
 ### 4. Host the dashboard on AWS Amplify
 
-Connect this repository in the Amplify console. It reads `frontend/amplify.yml` (app root `frontend`, artifact `dist`). Add one environment variable:
+Connect this repository in the Amplify console. It reads the root `amplify.yml` (which builds `frontend/` into `dist/`). Add one environment variable:
 - `VITE_API_BASE_URL` = the `ApiBaseUrl` output from `sam deploy` (e.g. `https://xxxx.execute-api.ap-south-1.amazonaws.com/prod`)
 
 The public link is **view-only**. Visitors see the map, ladder and validation chart; running alerts needs the admin key, which you enter with **Unlock Admin** in the dashboard. The demo video shows the full flow with real calls.
@@ -162,9 +165,9 @@ The public link is **view-only**. Visitors see the map, ladder and validation ch
 
 ## Security Controls
 
-- **Admin key gate (`X-Admin-Key`, fails closed):** protects `POST /api/farmers`, `PUT /api/farmers/{id}`, `POST /api/run-scoring`, `POST /api/run-checkin`, `POST /api/seed` and simulator key presses. Without a key, a deployed stack is read-only; only local mode (`PALA_LOCAL_MODE=1`) runs keyless.
+- **Admin key gate (`X-Admin-Key`, fails closed):** protects `POST /api/farmers`, `PUT /api/farmers/{id}`, `POST /api/run-scoring`, `POST /api/run-checkin`, `POST /api/reset`, `POST /api/seed` and simulator key presses. Without a key, a deployed stack is read-only; only local mode (`PALA_LOCAL_MODE=1`) runs keyless.
 - **Phone masking:** public `GET /api/dashboard`, `GET /api/farmers` and `GET /api/simulator/inbox` show `+91••••••0001` and never return Step Functions task tokens.
-- **Twilio signature check:** every request to `/api/calls/dtmf` and `/api/calls/twiml` must carry a valid `X-Twilio-Signature` (HMAC-SHA1, constant-time compare), or it gets `403`. Guessing an alert ID reveals nothing.
+- **Twilio webhook authentication:** every request to `/api/calls/dtmf` and `/api/calls/twiml` is authenticated via `X-Twilio-Signature` (HMAC-SHA1, constant-time compare) or a per-call HMAC-SHA256 `sig` capability token signed with the SSM Twilio Auth Token (for Twilio Trial accounts that omit the signature header), or it gets `403`. Guessing an alert ID reveals nothing.
 - **Twilio secrets in SSM:** read once per Lambda cold start. Only `PlaceCall`, `CallCallback` and `MorningCheckin` get `ssm:GetParameter`, plus `kms:Decrypt` limited to calls made through SSM. If the secret can't be read, no calls go out and webhooks are refused.
 - **Number allowlist:** `TWILIO_ALLOWED_NUMBERS` limits who Twilio can ever call.
 - **Local server on `127.0.0.1`:** others on the same Wi-Fi can't reach the keyless dev API.
