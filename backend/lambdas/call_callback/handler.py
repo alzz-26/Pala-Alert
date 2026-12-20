@@ -52,30 +52,31 @@ def _check_twilio_webhook_signature(event: dict[str, Any], form_params: dict[str
     """Verify X-Twilio-Signature (HMAC-SHA1). Without a Twilio token, only local mode is allowed."""
     auth_token = get_twilio_credentials()["authToken"]
     if not auth_token:
-        logger.warning("Twilio webhook check: empty auth_token (local_mode=%s)", os.environ.get("PALA_LOCAL_MODE"))
+        print(f"[twilio-sig] empty auth_token local_mode={os.environ.get('PALA_LOCAL_MODE')}")
         return os.environ.get("PALA_LOCAL_MODE") == "1"
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     sig = headers.get("x-twilio-signature", "")
     url = reconstruct_request_url(event)
     ok = verify_twilio_signature(auth_token=auth_token, full_url=url, post_params=form_params, signature=sig)
-    logger.info(
-        "Twilio webhook signature check: ok=%s url=%s param_count=%d sig_present=%s raw_path=%s",
-        ok,
-        url,
-        len(form_params),
-        bool(sig),
-        event.get("rawPath"),
-    )
+    print(f"[twilio-sig] ok={ok} url={url} param_count={len(form_params)} sig_present={bool(sig)}")
     return ok
+
+
+def _resolve_alert_id(alert_id: str, farmer_id: str, date_str: str) -> str:
+    if alert_id:
+        return alert_id
+    if farmer_id and date_str:
+        return f"{farmer_id}#{date_str}"
+    return ""
 
 
 def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
     repository = repo or get_repository()
-    alert_id = query.get("alertId", "")
-    stage = query.get("stage", "farmer_attempt_1")
-    call_type = query.get("callType", "frost")
     farmer_id = query.get("farmerId", "")
     date_str = query.get("date", "")
+    alert_id = _resolve_alert_id(query.get("alertId", ""), farmer_id, date_str)
+    stage = query.get("stage", "farmer_attempt_1")
+    call_type = query.get("callType", "frost")
 
     alert = repository.get_alert(alert_id) if alert_id else None
     farmer_name = (alert or {}).get("farmerName", "Kisan")
@@ -100,15 +101,16 @@ def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
         audio_url, _ = resolve_audio_clip(language=language, clip_key=clip_key, script_text=script_text)
 
     api_base = get_api_base_url()
+    resolved_farmer = farmer_id or (alert_id.split("#", 1)[0] if "#" in alert_id else "")
+    resolved_date = date_str or (alert_id.split("#", 1)[1] if "#" in alert_id else "")
     dtmf_query = urlencode(
         {
-            "alertId": alert_id,
+            "farmerId": resolved_farmer,
+            "date": resolved_date,
             "stage": stage,
             "callType": call_type,
             "language": language,
-            "farmerId": farmer_id,
             "village": village,
-            "date": date_str,
         }
     )
     dtmf_url = f"{api_base}/api/calls/dtmf?{dtmf_query}"
@@ -142,7 +144,13 @@ def handle_dtmf(
 
     repository = repo or get_repository()
     digit = str(body.get("Digits") or body.get("digit") or "").strip()
-    alert_id = str(body.get("alertId") or query.get("alertId") or "").strip()
+    farmer_id_q = str(body.get("farmerId") or query.get("farmerId") or "").strip()
+    date_str_q = str(body.get("date") or query.get("date") or "").strip()
+    alert_id = _resolve_alert_id(
+        str(body.get("alertId") or query.get("alertId") or "").strip(),
+        farmer_id_q,
+        date_str_q,
+    )
     call_type = str(body.get("callType") or query.get("callType") or "frost").strip()
     stage = str(body.get("stage") or query.get("stage") or "").strip()
     language = str(body.get("language") or query.get("language") or "hindi").strip()

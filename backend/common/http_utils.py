@@ -25,7 +25,7 @@ def json_response(status_code: int, payload: Any) -> dict[str, Any]:
 def xml_response(status_code: int, xml_body: str) -> dict[str, Any]:
     return {
         "statusCode": status_code,
-        "headers": {**CORS_HEADERS, "Content-Type": "application/xml; charset=utf-8"},
+        "headers": {**CORS_HEADERS, "Content-Type": "text/xml; charset=utf-8"},
         "body": xml_body,
     }
 

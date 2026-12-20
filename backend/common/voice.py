@@ -348,16 +348,19 @@ def place_outbound_call(
     if can_dial_twilio:
         # Twilio free trial accounts reject inline `Twiml` and `Timeout` parameters (HTTP 400).
         # Passing only To, From, and our HMAC-verified /api/calls/twiml Url works on both trial and paid accounts.
+        # Pass pure alphanumeric query params (no '#' / '%23') so Twilio's HMAC-SHA1
+        # signed URL always matches API Gateway's rawQueryString byte-for-byte.
+        resolved_farmer_id = farmer_id or (alert_id.split("#", 1)[0] if "#" in alert_id else "")
+        resolved_date = date_str or (alert_id.split("#", 1)[1] if "#" in alert_id else "")
         twiml_query = urlencode(
             {
-                "alertId": alert_id,
+                "farmerId": resolved_farmer_id,
+                "date": resolved_date,
                 "stage": stage,
                 "callType": call_type,
                 "language": norm_lang,
                 "crop": crop,
                 "village": village,
-                "farmerId": farmer_id,
-                "date": date_str,
             }
         )
         twiml_url = f"{api_base}/api/calls/twiml?{twiml_query}"
