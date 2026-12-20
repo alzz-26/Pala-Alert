@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 from common.db import get_repository
 from common.http_utils import json_response, parse_form_or_json, xml_response
@@ -48,11 +52,21 @@ def _check_twilio_webhook_signature(event: dict[str, Any], form_params: dict[str
     """Verify X-Twilio-Signature (HMAC-SHA1). Without a Twilio token, only local mode is allowed."""
     auth_token = get_twilio_credentials()["authToken"]
     if not auth_token:
+        logger.warning("Twilio webhook check: empty auth_token (local_mode=%s)", os.environ.get("PALA_LOCAL_MODE"))
         return os.environ.get("PALA_LOCAL_MODE") == "1"
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     sig = headers.get("x-twilio-signature", "")
     url = reconstruct_request_url(event)
-    return verify_twilio_signature(auth_token=auth_token, full_url=url, post_params=form_params, signature=sig)
+    ok = verify_twilio_signature(auth_token=auth_token, full_url=url, post_params=form_params, signature=sig)
+    logger.info(
+        "Twilio webhook signature check: ok=%s url=%s param_count=%d sig_present=%s raw_path=%s",
+        ok,
+        url,
+        len(form_params),
+        bool(sig),
+        event.get("rawPath"),
+    )
+    return ok
 
 
 def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
