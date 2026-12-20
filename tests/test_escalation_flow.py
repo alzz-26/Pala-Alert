@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from common.db import InMemoryRepository, make_alert_id  # noqa: E402
 from common.seed_data import SEED_FARMERS  # noqa: E402
+from common.voice import render_script  # noqa: E402
 from lambdas.call_callback.handler import handle_dtmf, handle_twiml  # noqa: E402
 from lambdas.mark_unreached.handler import handle_mark_unreached  # noqa: E402
 from lambdas.place_call.handler import handle_place_call  # noqa: E402
@@ -119,6 +120,15 @@ class TestEscalationFlow(unittest.TestCase):
         by_farmer = {r["farmerId"]: r["frostObserved"] for r in reports}
         self.assertTrue(by_farmer["F001"])
         self.assertFalse(by_farmer["F002"])
+
+    def test_hindi_family_script_uses_hindi_crop_names(self) -> None:
+        _, potato_script = render_script("hindi", "family_member", "potato", "Gurpreet Singh", "Harjinder Kaur", "Kartarpur")
+        self.assertIn("आलू", potato_script)
+        self.assertNotIn("potato", potato_script.lower())
+
+        _, mustard_script = render_script("hindi", "family_member", "mustard", "Rameshwar Jat", "Savitri Devi", "Kumher")
+        self.assertIn("सरसों", mustard_script)
+        self.assertNotIn("mustard", mustard_script.lower())
 
     def test_asl_state_machine_is_valid_json(self) -> None:
         asl_path = ROOT / "statemachine" / "escalation.asl.json"

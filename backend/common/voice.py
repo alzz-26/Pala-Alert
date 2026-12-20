@@ -99,6 +99,17 @@ POLLY_LANGUAGE_CODES = {
     "english": "en-IN",
 }
 
+CROP_LABELS: dict[str, dict[str, str]] = {
+    "hindi": {
+        "potato": "आलू",
+        "mustard": "सरसों",
+    },
+    "english": {
+        "potato": "potato",
+        "mustard": "mustard",
+    },
+}
+
 
 def normalize_language(language: str | None) -> str:
     lang = (language or "hindi").strip().lower()
@@ -123,12 +134,15 @@ def render_script(
     else:
         clip_key = crop.lower() if crop.lower() in ("potato", "mustard") else "potato"
 
+    crop_key = (crop or "potato").strip().lower()
+    localized_crop = CROP_LABELS.get(lang, {}).get(crop_key, crop)
+
     template = POLLY_SCRIPTS[lang][clip_key]
     transcript = template.format(
         farmer_name=farmer_name,
         target_name=target_name,
         village=village,
-        crop=crop,
+        crop=localized_crop,
         ground_min=f"{ground_min_c:.1f}",
     )
     return clip_key, transcript
