@@ -18,7 +18,7 @@ function markerStyle(alert) {
     return { fill: '#dc2626', stroke: '#7f1d1d', radius: 10 };
   }
   if (alert.riskLevel === 'MEDIUM') {
-    return { fill: '#f97316', stroke: '#9a3412', radius: 9 };
+    return { fill: '#fde047', stroke: '#a16207', radius: 9 };
   }
   return { fill: '#0284c7', stroke: '#075985', radius: 8 };
 }
@@ -71,6 +71,20 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
       const report = reportByFarmer.get(farmer.farmerId);
       const style = markerStyle(alert);
 
+      const hasGroundReport = report && report.frostObserved !== null && report.frostObserved !== undefined;
+
+      if (hasGroundReport) {
+        L.circleMarker([farmer.lat, farmer.lon], {
+          radius: style.radius + 5,
+          fill: false,
+          color: report.frostObserved ? '#dc2626' : '#059669',
+          weight: 2.5,
+          opacity: 0.95,
+          dashArray: '4 3',
+          interactive: false,
+        }).addTo(layer);
+      }
+
       const circle = L.circleMarker([farmer.lat, farmer.lon], {
         radius: style.radius,
         fillColor: style.fill,
@@ -80,12 +94,11 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
         fillOpacity: 0.85,
       });
 
-      const reportBadge =
-        report && report.frostObserved !== null
-          ? `<div style="margin-top:6px;padding:3px 6px;border-radius:4px;font-size:11px;font-weight:600;background:${
-              report.frostObserved ? '#fee2e2;color:#991b1b' : '#dcfce7;color:#166534'
-            }">7 AM Ground Report: ${report.frostObserved ? 'Frost Observed (Yes)' : 'No Frost'}</div>`
-          : '';
+      const reportBadge = hasGroundReport
+        ? `<div style="margin-top:6px;padding:3px 6px;border-radius:4px;font-size:11px;font-weight:600;background:${
+            report.frostObserved ? '#fee2e2;color:#991b1b' : '#dcfce7;color:#166534'
+          }">7 AM Ground Report: ${report.frostObserved ? 'Frost Observed (Yes)' : 'No Frost'}</div>`
+        : '';
 
       const html = `
         <div style="min-width:190px;font-family:system-ui,sans-serif">
@@ -105,6 +118,19 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
       `;
 
       circle.bindPopup(html);
+      if (hasGroundReport) {
+        circle.bindTooltip(
+          report.frostObserved ? '❄ Frost: Yes' : '✓ No Frost',
+          {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -10],
+            className: report.frostObserved
+              ? 'frost-report-tooltip frost-report-tooltip-yes'
+              : 'frost-report-tooltip frost-report-tooltip-no',
+          }
+        );
+      }
       circle.on('click', () => {
         if (alert && onSelectAlert) onSelectAlert(alert);
       });
@@ -140,10 +166,16 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
             <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" /> High Risk
           </span>
           <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-yellow-300 border border-yellow-700 inline-block" /> Medium Risk
+          </span>
+          <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-red-900 inline-block" /> Unreached
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block" /> Safe
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-300 text-[10px] font-bold">❄ Frost</span> 7 AM Report
           </span>
         </div>
       </div>

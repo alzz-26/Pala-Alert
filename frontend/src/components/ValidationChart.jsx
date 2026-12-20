@@ -134,14 +134,19 @@ export default function ValidationChart({ validation }) {
                 tick={{ fontSize: 11 }}
               />
               <Tooltip
-                formatter={(val, name) => [
-                  name === 'frostBar' ? (val ? 'HIGH RISK' : '—') : `${val}°C`,
-                  name === 'airMin'
-                    ? '2m Air Min'
-                    : name === 'groundMin'
-                      ? 'Est. Ground/Leaf Min'
-                      : 'Pala Alert HIGH',
-                ]}
+                formatter={(val, name, item) => {
+                  const key = item?.dataKey;
+                  if (key === 'frostBar') {
+                    return [val ? 'HIGH RISK' : 'Safe', 'Pala Alert'];
+                  }
+                  if (key === 'airMin') {
+                    return [`${val}°C`, '2m Air Min'];
+                  }
+                  if (key === 'groundMin') {
+                    return [`${val}°C`, 'Est. Ground/Leaf Min'];
+                  }
+                  return [val, name];
+                }}
               />
               <Legend wrapperStyle={{ fontSize: '12px' }} />
               <ReferenceLine y={4} stroke="#f59e0b" strokeDasharray="5 5" label={{ value: '4°C SMS Rule', position: 'insideTopRight', fontSize: 11, fill: '#b45309' }} />
