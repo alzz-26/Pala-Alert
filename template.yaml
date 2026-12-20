@@ -10,23 +10,23 @@ Parameters:
     Type: String
     Default: simulator
     AllowedValues:
-      - simulator
       - twilio
-    Description: Voice delivery channel ("simulator" for safe testing, "twilio" for live +91 calls).
-  TwilioAccountSid:
+      - simulator
+    Description: Voice delivery channel ("simulator" is safest for public links; "twilio" for live +91 calls).
+  AdminApiKey:
     Type: String
     Default: ""
     NoEcho: true
-    Description: Twilio Account SID (used when VoiceProvider=twilio).
-  TwilioAuthToken:
+    Description: Secret header (X-Admin-Key) required for adding/editing farmers, triggering runs, check-in, and viewing unmasked phones. If left empty, the deployed API is read-only (it fails closed).
+  TwilioSsmParameter:
+    Type: String
+    Default: /pala-alert/twilio
+    AllowedPattern: '^/[A-Za-z0-9_./-]+$'
+    Description: Name of the SSM SecureString holding Twilio credentials as JSON {"accountSid","authToken","fromNumber"}. Create it before deploying with VoiceProvider=twilio (see README). Only read when VoiceProvider=twilio.
+  TwilioAllowedNumbers:
     Type: String
     Default: ""
-    NoEcho: true
-    Description: Twilio Auth Token (used when VoiceProvider=twilio).
-  TwilioFromNumber:
-    Type: String
-    Default: ""
-    Description: Twilio outbound caller ID in E.164 format (e.g. +1xxxxxxxxxx).
+    Description: Optional comma-separated E.164 allowlist (e.g. +9198...,+9199...) restricting which numbers Twilio may ever dial.
   DefaultWaitSeconds:
     Type: Number
     Default: 900
@@ -45,9 +45,9 @@ Globals:
         REPORTS_TABLE: !Ref ReportsTable
         VOICE_BUCKET: !Ref VoiceClipsBucket
         VOICE_PROVIDER: !Ref VoiceProvider
-        TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
-        TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
-        TWILIO_FROM_NUMBER: !Ref TwilioFromNumber
+        ADMIN_API_KEY: !Ref AdminApiKey
+        TWILIO_SSM_PARAMETER: !Ref TwilioSsmParameter
+        TWILIO_ALLOWED_NUMBERS: !Ref TwilioAllowedNumbers
         DEFAULT_WAIT_SECONDS: !Ref DefaultWaitSeconds
 
 Resources:
@@ -197,6 +197,18 @@ Resources:
               Action:
                 - polly:SynthesizeSpeech
               Resource: "*"
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
 
   CallCallbackFunction:
     Type: AWS::Serverless::Function
@@ -218,6 +230,18 @@ Resources:
                 - states:SendTaskSuccess
                 - states:SendTaskFailure
               Resource: !Ref EscalationStateMachine
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
       Events:
         TwimlWebhook:
           Type: HttpApi
@@ -261,6 +285,18 @@ Resources:
               Action:
                 - polly:SynthesizeSpeech
               Resource: "*"
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
       Events:
         MorningSchedule:
           Type: ScheduleV2

@@ -7,6 +7,7 @@ from typing import Any
 
 from common.db import get_repository
 from common.http_utils import json_response, parse_json_body
+from common.security import is_admin_authenticated, sanitize_report
 from common.voice import place_outbound_call
 
 
@@ -17,6 +18,7 @@ def run_morning_checkin(target_date: str | None = None, repo: Any = None) -> dic
     alerts = repository.list_alerts(date_str=resolved_date)
     at_risk_alerts = [a for a in alerts if a.get("riskLevel") in ("HIGH", "MEDIUM")]
 
+    # Fall back to all alerts for that date, or seeded farmers if triggered standalone.
     targets: list[dict[str, Any]] = []
     if at_risk_alerts:
         targets = at_risk_alerts
@@ -82,6 +84,12 @@ def run_morning_checkin(target_date: str | None = None, repo: Any = None) -> dic
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     is_http = "requestContext" in event and "http" in event.get("requestContext", {})
+    if is_http and not is_admin_authenticated(event.get("headers")):
+        return json_response(401, {"error": "Admin API key required to trigger morning check-in"})
     body = parse_json_body(event) if is_http else (event if isinstance(event, dict) else {})
     result = run_morning_checkin(target_date=body.get("targetDate"))
-    return json_response(200, result) if is_http else result
+    if is_http:
+        include_pii = is_admin_authenticated(event.get("headers"))
+        result["reports"] = [sanitize_report(r, include_pii=include_pii) for r in result["reports"]]
+        return json_response(200, result)
+    return result

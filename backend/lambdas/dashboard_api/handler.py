@@ -1,4 +1,4 @@
-"""DashboardApi Lambda: serves risk map state, farmers CRUD, simulator inbox, and validation."""
+"""DashboardApi Lambda: serves risk map, farmers CRUD (admin-gated), inbox, and validation."""
 
 from __future__ import annotations
 
@@ -9,12 +9,24 @@ from typing import Any
 
 from common.db import get_repository
 from common.http_utils import json_response, parse_json_body
+from common.security import (
+    admin_key_required,
+    is_admin_authenticated,
+    sanitize_alert,
+    sanitize_farmer,
+    sanitize_inbox_call,
+    sanitize_report,
+)
 from common.seed_data import SEED_FARMERS
 
 VALIDATION_PATH = Path(__file__).resolve().parents[2] / "common" / "validation_jan2023.json"
 
 
-def build_dashboard_payload(date_str: str | None = None, repo: Any = None) -> dict[str, Any]:
+def build_dashboard_payload(
+    date_str: str | None = None,
+    repo: Any = None,
+    include_pii: bool = False,
+) -> dict[str, Any]:
     repository = repo or get_repository()
     farmers = repository.list_farmers()
     if not farmers:
@@ -44,64 +56,70 @@ def build_dashboard_payload(date_str: str | None = None, repo: Any = None) -> di
 
     return {
         "auth": {
-            "adminRequired": False,
-            "adminAuthenticated": True,
+            "adminRequired": admin_key_required(),
+            "adminAuthenticated": include_pii,
             "voiceProvider": os.environ.get("VOICE_PROVIDER", "simulator").lower(),
         },
         "summary": summary,
-        "farmers": farmers,
-        "alerts": alerts,
-        "reports": reports,
+        "farmers": [sanitize_farmer(f, include_pii=include_pii) for f in farmers],
+        "alerts": [sanitize_alert(a, include_pii=include_pii) for a in alerts],
+        "reports": [sanitize_report(r, include_pii=include_pii) for r in reports],
     }
 
 
-def build_simulator_inbox(repo: Any = None) -> dict[str, Any]:
+def build_simulator_inbox(repo: Any = None, include_pii: bool = False) -> dict[str, Any]:
     repository = repo or get_repository()
     alerts = repository.list_alerts()
     reports = repository.list_reports()
 
     ringing_frost = [
-        {
-            "callType": "frost",
-            "alertId": a["alertId"],
-            "farmerId": a["farmerId"],
-            "farmerName": a["farmerName"],
-            "targetName": a.get("activeTargetName") or a["farmerName"],
-            "targetPhone": a.get("activeTargetPhone") or a.get("farmerPhone", ""),
-            "stage": a.get("currentStage", "farmer_attempt_1"),
-            "attemptNumber": a.get("attempts", 1),
-            "village": a["village"],
-            "district": a["district"],
-            "crop": a["crop"],
-            "language": a.get("language", "hindi"),
-            "groundMinC": a.get("groundMinC", 0.0),
-            "tminAirC": a.get("tminAirC", 0.0),
-            "audioUrl": a.get("activeAudioUrl", ""),
-            "transcript": a.get("activeTranscript", ""),
-            "provider": a.get("activeProvider", "simulator"),
-            "clipSource": a.get("activeClipSource", ""),
-            "lastAttemptAt": a.get("lastAttemptAt", ""),
-        }
+        sanitize_inbox_call(
+            {
+                "callType": "frost",
+                "alertId": a["alertId"],
+                "farmerId": a["farmerId"],
+                "farmerName": a["farmerName"],
+                "targetName": a.get("activeTargetName") or a["farmerName"],
+                "targetPhone": a.get("activeTargetPhone") or a.get("farmerPhone", ""),
+                "stage": a.get("currentStage", "farmer_attempt_1"),
+                "attemptNumber": a.get("attempts", 1),
+                "village": a["village"],
+                "district": a["district"],
+                "crop": a["crop"],
+                "language": a.get("language", "hindi"),
+                "groundMinC": a.get("groundMinC", 0.0),
+                "tminAirC": a.get("tminAirC", 0.0),
+                "audioUrl": a.get("activeAudioUrl", ""),
+                "transcript": a.get("activeTranscript", ""),
+                "provider": a.get("activeProvider", "simulator"),
+                "clipSource": a.get("activeClipSource", ""),
+                "lastAttemptAt": a.get("lastAttemptAt", ""),
+            },
+            include_pii=include_pii,
+        )
         for a in alerts
         if a.get("status") in ("CALLING", "ESCALATING")
     ]
 
     ringing_checkin = [
-        {
-            "callType": "checkin",
-            "alertId": f"{r['farmerId']}#{r['date']}",
-            "farmerId": r["farmerId"],
-            "farmerName": r["farmerName"],
-            "targetName": r["farmerName"],
-            "targetPhone": r.get("phone", ""),
-            "stage": "morning_checkin",
-            "village": r["village"],
-            "district": r.get("district", ""),
-            "date": r["date"],
-            "language": r.get("language", "hindi"),
-            "audioUrl": r.get("audioUrl", ""),
-            "transcript": r.get("transcript", ""),
-        }
+        sanitize_inbox_call(
+            {
+                "callType": "checkin",
+                "alertId": f"{r['farmerId']}#{r['date']}",
+                "farmerId": r["farmerId"],
+                "farmerName": r["farmerName"],
+                "targetName": r["farmerName"],
+                "targetPhone": r.get("phone", ""),
+                "stage": "morning_checkin",
+                "village": r["village"],
+                "district": r.get("district", ""),
+                "date": r["date"],
+                "language": r.get("language", "hindi"),
+                "audioUrl": r.get("audioUrl", ""),
+                "transcript": r.get("transcript", ""),
+            },
+            include_pii=include_pii,
+        )
         for r in reports
         if r.get("status") == "CALLING_CHECKIN"
     ]
@@ -114,18 +132,35 @@ def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = No
     path = event.get("rawPath") or event.get("path") or ""
     query = event.get("queryStringParameters") or {}
     path_params = event.get("pathParameters") or {}
+    headers = event.get("headers") or {}
+    is_admin = is_admin_authenticated(headers)
+    # Only expose raw phone numbers when admin key is verified (or in keyless local mode).
+    include_pii = is_admin and (not admin_key_required() or bool(headers))
+    if admin_key_required():
+        include_pii = is_admin
+    else:
+        # Even without an admin key configured on a public deploy, mask phones in AWS mode.
+        include_pii = os.environ.get("PALA_LOCAL_MODE") == "1"
+
     repo = repo_override or get_repository()
 
     if path.endswith("/api/dashboard") and method == "GET":
-        return json_response(200, build_dashboard_payload(date_str=query.get("date"), repo=repo))
+        return json_response(
+            200,
+            build_dashboard_payload(date_str=query.get("date"), repo=repo, include_pii=include_pii),
+        )
 
     if path.endswith("/api/farmers") and method == "GET":
-        return json_response(200, {"farmers": repo.list_farmers()})
+        farmers = [sanitize_farmer(f, include_pii=include_pii) for f in repo.list_farmers()]
+        return json_response(200, {"farmers": farmers, "masked": not include_pii})
 
     if path.endswith("/api/farmers") and method == "POST":
+        if not is_admin:
+            return json_response(401, {"error": "Admin API key required to add farmers"})
         body = parse_json_body(event)
         existing = repo.list_farmers()
-        farmer_id = body.get("farmerId") or f"F{len(existing) + 1:03d}"
+        next_num = len(existing) + 1
+        farmer_id = body.get("farmerId") or f"F{next_num:03d}"
         farmer = {
             "farmerId": farmer_id,
             "name": body.get("name", "New Farmer"),
@@ -144,9 +179,11 @@ def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = No
             "relayPhone": body.get("relayPhone", body.get("phone", "+919800000999")),
         }
         repo.put_farmer(farmer)
-        return json_response(201, {"farmer": farmer})
+        return json_response(201, {"farmer": sanitize_farmer(farmer, include_pii=include_pii)})
 
     if "/api/farmers/" in path and method == "PUT":
+        if not is_admin:
+            return json_response(401, {"error": "Admin API key required to edit farmer phones"})
         farmer_id = path_params.get("farmerId") or path.rstrip("/").split("/")[-1]
         current = repo.get_farmer(farmer_id)
         if not current:
@@ -172,7 +209,7 @@ def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = No
         if "lon" in updates:
             current["lon"] = float(updates["lon"])
         repo.put_farmer(current)
-        return json_response(200, {"farmer": current})
+        return json_response(200, {"farmer": sanitize_farmer(current, include_pii=include_pii)})
 
     if path.endswith("/api/validation") and method == "GET":
         if VALIDATION_PATH.exists():
@@ -180,9 +217,11 @@ def lambda_handler(event: dict[str, Any], _context: Any, repo_override: Any = No
         return json_response(404, {"error": "Validation file not generated yet"})
 
     if path.endswith("/api/simulator/inbox") and method == "GET":
-        return json_response(200, build_simulator_inbox(repo=repo))
+        return json_response(200, build_simulator_inbox(repo=repo, include_pii=include_pii))
 
     if path.endswith("/api/seed") and method == "POST":
+        if not is_admin:
+            return json_response(401, {"error": "Admin API key required to seed database"})
         count = repo.seed_farmers(SEED_FARMERS)
         return json_response(200, {"seeded": count})
 

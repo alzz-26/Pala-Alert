@@ -11,6 +11,7 @@ from typing import Any
 from common.db import get_repository, make_alert_id, utc_now_iso
 from common.frost_model import assess_location
 from common.http_utils import json_response, parse_json_body
+from common.security import is_admin_authenticated, sanitize_alert
 from common.seed_data import SEED_FARMERS
 
 
@@ -62,10 +63,16 @@ def run_scoring(
         farmers = [f for f in farmers if f["farmerId"] in id_set]
 
     historical = mode == "replay"
-    resolved_date = (target_date or "2023-01-16") if historical else (target_date or date.today().isoformat())
-    resolved_wait = max(10, int(wait_seconds or os.environ.get("DEFAULT_WAIT_SECONDS", "900")))
+    if historical:
+        resolved_date = target_date or "2023-01-16"
+    else:
+        resolved_date = target_date or date.today().isoformat()
+
+    resolved_wait = int(wait_seconds or os.environ.get("DEFAULT_WAIT_SECONDS", "900"))
+    resolved_wait = max(10, resolved_wait)
     state_machine_arn = os.environ.get("STATE_MACHINE_ARN", "")
 
+    # Cache Open-Meteo lookups by rounded coordinate + crop to keep scoring fast.
     forecast_cache: dict[tuple[float, float, str], Any] = {}
     evaluated: list[dict[str, Any]] = []
     escalations_started = 0
@@ -173,13 +180,15 @@ def run_scoring(
         alert_record["executionArn"] = exec_arn
         evaluated.append(alert_record)
 
+    high_count = sum(1 for a in evaluated if a["riskLevel"] == "HIGH")
+    med_count = sum(1 for a in evaluated if a["riskLevel"] == "MEDIUM")
     return {
         "date": resolved_date,
         "mode": mode,
         "waitSeconds": resolved_wait,
         "farmersScored": len(evaluated),
-        "highRiskCount": sum(1 for a in evaluated if a["riskLevel"] == "HIGH"),
-        "mediumRiskCount": sum(1 for a in evaluated if a["riskLevel"] == "MEDIUM"),
+        "highRiskCount": high_count,
+        "mediumRiskCount": med_count,
         "escalationsStarted": escalations_started,
         "alerts": evaluated,
     }
@@ -187,6 +196,8 @@ def run_scoring(
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     is_http = "requestContext" in event and "http" in event.get("requestContext", {})
+    if is_http and not is_admin_authenticated(event.get("headers")):
+        return json_response(401, {"error": "Admin API key required to trigger frost scoring"})
     body = parse_json_body(event) if is_http else (event if isinstance(event, dict) else {})
 
     result = run_scoring(
@@ -197,4 +208,8 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         include_medium=bool(body.get("includeMedium", False)),
         farmer_ids=body.get("farmerIds"),
     )
-    return json_response(200, result) if is_http else result
+    if is_http:
+        include_pii = is_admin_authenticated(event.get("headers"))
+        result["alerts"] = [sanitize_alert(a, include_pii=include_pii) for a in result["alerts"]]
+        return json_response(200, result)
+    return result

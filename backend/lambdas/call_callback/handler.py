@@ -1,4 +1,4 @@
-"""CallCallback Lambda: handles Twilio TwiML and Press-1/Press-2 confirmation callbacks."""
+"""CallCallback Lambda: verifies Twilio HMAC-SHA1 signatures and handles Press-1/Press-2."""
 
 from __future__ import annotations
 
@@ -9,6 +9,15 @@ from urllib.parse import urlencode
 
 from common.db import get_repository
 from common.http_utils import json_response, parse_form_or_json, xml_response
+from common.security import (
+    admin_key_required,
+    get_twilio_credentials,
+    is_admin_authenticated,
+    reconstruct_request_url,
+    sanitize_alert,
+    sanitize_report,
+    verify_twilio_signature,
+)
 from common.voice import (
     build_confirmation_twiml,
     build_twiml_response,
@@ -32,6 +41,17 @@ def _complete_step_function_task(task_token: str, output: dict[str, Any]) -> boo
         if exc.response["Error"]["Code"] in ("TaskTimedOut", "InvalidToken", "TaskDoesNotExist"):
             return False
         raise
+
+
+def _check_twilio_webhook_signature(event: dict[str, Any], form_params: dict[str, Any]) -> bool:
+    """Verify X-Twilio-Signature (HMAC-SHA1). Without a Twilio token, only local mode is allowed."""
+    auth_token = get_twilio_credentials()["authToken"]
+    if not auth_token:
+        return os.environ.get("PALA_LOCAL_MODE") == "1"
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    sig = headers.get("x-twilio-signature", "")
+    url = reconstruct_request_url(event)
+    return verify_twilio_signature(auth_token=auth_token, full_url=url, post_params=form_params, signature=sig)
 
 
 def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
@@ -93,7 +113,18 @@ def handle_dtmf(
     is_twilio_form: bool,
     repo: Any = None,
     task_completer: Any = None,
+    event: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    # Twilio webhooks must carry a valid X-Twilio-Signature; browser/simulator JSON
+    # presses must carry X-Admin-Key whenever an admin key is required.
+    if event is not None:
+        if is_twilio_form:
+            if not _check_twilio_webhook_signature(event, body):
+                return xml_response(403, '<?xml version="1.0" encoding="UTF-8"?><Response/>')
+        elif admin_key_required() and not is_admin_authenticated(event.get("headers")):
+            return json_response(401, {"error": "Admin API key required to submit DTMF confirmation"})
+    include_pii = is_admin_authenticated(event.get("headers")) if event is not None else True
+
     repository = repo or get_repository()
     digit = str(body.get("Digits") or body.get("digit") or "").strip()
     alert_id = str(body.get("alertId") or query.get("alertId") or "").strip()
@@ -123,7 +154,14 @@ def handle_dtmf(
         )
         if is_twilio_form:
             return xml_response(200, build_confirmation_twiml(digit, call_type="checkin", language=lang))
-        return json_response(200, {"status": "REPORTED", "frostObserved": frost_observed, "report": report})
+        return json_response(
+            200,
+            {
+                "status": "REPORTED",
+                "frostObserved": frost_observed,
+                "report": sanitize_report(report, include_pii=include_pii),
+            },
+        )
 
     alert = repository.get_alert(alert_id) if alert_id else None
     lang = (alert or {}).get("language", language)
@@ -160,7 +198,10 @@ def handle_dtmf(
 
     if is_twilio_form:
         return xml_response(200, build_confirmation_twiml(digit, call_type="frost", language=lang))
-    return json_response(200, {"status": "CONFIRMED", "alert": updated})
+    return json_response(
+        200,
+        {"status": "CONFIRMED", "alert": sanitize_alert(updated, include_pii=include_pii) if updated else None},
+    )
 
 
 def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
@@ -168,7 +209,12 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     query = event.get("queryStringParameters") or {}
 
     if path.endswith("/twiml"):
+        # Twilio receives inline TwiML from voice.py; this fallback route must be signed,
+        # otherwise guessing an alertId would reveal a farmer's name, village and audio link.
+        body, _ = parse_form_or_json(event)
+        if not _check_twilio_webhook_signature(event, body):
+            return xml_response(403, '<?xml version="1.0" encoding="UTF-8"?><Response/>')
         return handle_twiml(query)
 
     body, is_form = parse_form_or_json(event)
-    return handle_dtmf(body=body, query=query, is_twilio_form=is_form)
+    return handle_dtmf(body=body, query=query, is_twilio_form=is_form, event=event)
