@@ -41,7 +41,7 @@ function statusBadge(alert) {
   }
 }
 
-export default function EscalationBoard({ alerts, reports, onOpenPhone, onQuickConfirm }) {
+export default function EscalationBoard({ alerts, reports, canManage = false, onOpenPhone, onQuickConfirm }) {
   const [districtFilter, setDistrictFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
@@ -152,13 +152,15 @@ export default function EscalationBoard({ alerts, reports, onOpenPhone, onQuickC
                         >
                           Open Phone
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onQuickConfirm(alert)}
-                          className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                        >
-                          Press 1
-                        </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => onQuickConfirm(alert)}
+                            className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                          >
+                            Press 1
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

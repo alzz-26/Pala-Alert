@@ -38,8 +38,8 @@ export default function App() {
   const [waitSeconds, setWaitSeconds] = useState(15);
   const [dashboard, setDashboard] = useState({
     auth: {
-      adminRequired: false,
-      adminAuthenticated: true,
+      adminRequired: true,
+      adminAuthenticated: false,
       voiceProvider: 'simulator',
     },
     summary: {
@@ -56,6 +56,7 @@ export default function App() {
     alerts: [],
     reports: [],
   });
+  const [loading, setLoading] = useState(true);
   const [inbox, setInbox] = useState([]);
   const [validation, setValidation] = useState(null);
   const [selectedCallId, setSelectedCallId] = useState(null);
@@ -75,6 +76,8 @@ export default function App() {
       setErrorMsg(
         `Cannot reach Pala Alert API at ${getApiBase()} (${err.message}). Start the local server with "py backend/local_server.py" or set VITE_API_BASE_URL.`
       );
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -236,7 +239,11 @@ export default function App() {
                 icon: Smartphone,
               },
               { id: 'validation', label: 'Jan 2023 Validation', icon: BarChart3 },
-              { id: 'farmers', label: `Farmers (${dashboard.farmers.length})`, icon: Users },
+              {
+                id: 'farmers',
+                label: loading ? 'Farmers' : `Farmers (${dashboard.farmers.length})`,
+                icon: Users,
+              },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -340,6 +347,9 @@ export default function App() {
           onRunCheckin={handleRunCheckin}
           onRefresh={() => loadAll(dashboard.summary.activeDate)}
           activeDate={summary.activeDate}
+          canManage={canManage}
+          onRequestUnlock={() => setShowAdminPrompt(true)}
+          loading={loading}
         />
 
         {/* KPI Cards */}
@@ -348,15 +358,21 @@ export default function App() {
             <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center justify-between">
               High Frost Risk <AlertTriangle className="w-3.5 h-3.5 text-red-500" />
             </div>
-            <div className="text-2xl font-extrabold text-red-600 mt-1">{summary.highRisk}</div>
-            <div className="text-[11px] text-slate-400">of {summary.totalFarmers} fields</div>
+            <div className="text-2xl font-extrabold text-red-600 mt-1">
+              {loading ? '—' : summary.highRisk}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {loading ? 'Loading fields...' : `of ${summary.totalFarmers} fields`}
+            </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
             <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center justify-between">
               Confirmed (Press 1) <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
             </div>
-            <div className="text-2xl font-extrabold text-emerald-600 mt-1">{summary.confirmed}</div>
+            <div className="text-2xl font-extrabold text-emerald-600 mt-1">
+              {loading ? '—' : summary.confirmed}
+            </div>
             <div className="text-[11px] text-slate-400">Farmer / Family / Relay</div>
           </div>
 
@@ -364,7 +380,9 @@ export default function App() {
             <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center justify-between">
               Escalating Live <PhoneCall className="w-3.5 h-3.5 text-amber-500" />
             </div>
-            <div className="text-2xl font-extrabold text-amber-600 mt-1">{summary.escalating}</div>
+            <div className="text-2xl font-extrabold text-amber-600 mt-1">
+              {loading ? '—' : summary.escalating}
+            </div>
             <div className="text-[11px] text-slate-400">Waiting on Step Functions</div>
           </div>
 
@@ -372,7 +390,9 @@ export default function App() {
             <div className="text-[11px] font-semibold uppercase text-slate-500 flex items-center justify-between">
               Unreached <Radio className="w-3.5 h-3.5 text-red-800" />
             </div>
-            <div className="text-2xl font-extrabold text-red-900 mt-1">{summary.unreached}</div>
+            <div className="text-2xl font-extrabold text-red-900 mt-1">
+              {loading ? '—' : summary.unreached}
+            </div>
             <div className="text-[11px] text-slate-400">Needs field visit</div>
           </div>
 
@@ -381,7 +401,14 @@ export default function App() {
               7 AM Frost Reports
             </div>
             <div className="text-2xl font-extrabold text-slate-900 mt-1">
-              {summary.morningFrostYes} Yes <span className="text-sm font-semibold text-slate-400">/ {summary.morningFrostNo} No</span>
+              {loading ? (
+                '—'
+              ) : (
+                <>
+                  {summary.morningFrostYes} Yes{' '}
+                  <span className="text-sm font-semibold text-slate-400">/ {summary.morningFrostNo} No</span>
+                </>
+              )}
             </div>
             <div className="text-[11px] text-slate-400">Ground-truth calibration</div>
           </div>
@@ -401,6 +428,7 @@ export default function App() {
               <EscalationBoard
                 alerts={dashboard.alerts}
                 reports={dashboard.reports}
+                canManage={canManage}
                 onOpenPhone={handleOpenPhone}
                 onQuickConfirm={handleQuickConfirm}
               />

@@ -102,8 +102,15 @@ export default function PhoneSimulator({ calls, selectedAlertId, onSelectCall, o
       <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200">
           <h2 className="text-sm font-bold text-slate-900">Active Outbound Calls ({calls.length})</h2>
-          <p className="text-xs text-slate-500">
-            Calls hit Twilio for real +91 numbers and also mirror here via the exact same DTMF API.
+          <p className="text-xs text-slate-500 mt-0.5">
+            Real +91 Twilio calls require Admin Mode + an explicit server-side allowlist; all other calls
+            play live Amazon Polly MP3 audio safely here.
+          </p>
+          <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 mt-2">
+            <strong>Why Hindi &amp; Indian English?</strong> Amazon Polly natively supports Neural Hindi
+            (<code>hi-IN</code>, widely understood across Punjab &amp; Rajasthan) and Indian English
+            (<code>en-IN</code>). Our S3 audio resolver also supports pluggable community-recorded MP3 clips
+            for regional dialects like Punjabi or Marwari.
           </p>
         </div>
         <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">

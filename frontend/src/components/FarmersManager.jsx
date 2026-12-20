@@ -107,6 +107,14 @@ export default function FarmersManager({
         )}
       </div>
 
+      <div className="bg-sky-50 border border-sky-200 rounded-xl px-4 py-2.5 text-xs text-sky-900">
+        <strong>Language support:</strong> Voice calls synthesize natively via{' '}
+        <strong>Amazon Polly Neural (Kajal)</strong> in <strong>Hindi (hi-IN)</strong>—widely understood
+        across Punjab and Rajasthan—and <strong>Indian English (en-IN)</strong>. Polly does not offer a
+        Punjabi or Marwari voice yet; the S3 audio layer is built to serve community-recorded MP3 clips at{' '}
+        <code>recorded/&lt;lang&gt;/&lt;clip&gt;.mp3</code> whenever added.
+      </div>
+
       {showAdd && (
         <form
           onSubmit={handleAdd}

@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 
 export default function ValidationChart({ validation }) {
-  const [selectedId, setSelectedId] = useState('hoshiarpur');
+  const [selectedId, setSelectedId] = useState('jalandhar');
 
   if (!validation || !validation.locations || validation.locations.length === 0) {
     return (
@@ -69,6 +69,7 @@ export default function ValidationChart({ validation }) {
               }`}
             >
               {loc.name.split(',')[0]} ({loc.crop})
+              {loc.id === 'hoshiarpur' ? ' · Neighbor' : ''}
             </button>
           ))}
         </div>
@@ -115,7 +116,9 @@ export default function ValidationChart({ validation }) {
             {location.name} ({location.crop}) — Jan 1 to Jan 31, 2023 Overnight Minimums (°C)
           </h3>
           <span className="text-xs text-slate-500">
-            Dashed lines: <strong>4°C</strong> naive SMS threshold vs <strong>0°C</strong> leaf freezing point
+            {location.id === 'hoshiarpur'
+              ? 'Doaba neighbor (~35 km from Jalandhar) included in backtest — Jan 16 air stayed 4.5°C while ground hit 0.0°C'
+              : 'Dashed lines: 4°C naive SMS threshold vs 0°C leaf freezing point'}
           </span>
         </div>
 
@@ -124,7 +127,12 @@ export default function ValidationChart({ validation }) {
             <ComposedChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="day" tick={{ fontSize: 11 }} />
-              <YAxis unit="°C" domain={[-4, 14]} tick={{ fontSize: 11 }} />
+              <YAxis
+                unit="°C"
+                domain={[-4, 14]}
+                ticks={[-4, -2, 0, 2, 4, 6, 8, 10, 12, 14]}
+                tick={{ fontSize: 11 }}
+              />
               <Tooltip
                 formatter={(val, name) => [
                   name === 'frostBar' ? (val ? 'HIGH RISK' : '—') : `${val}°C`,
@@ -135,10 +143,10 @@ export default function ValidationChart({ validation }) {
                       : 'Pala Alert HIGH',
                 ]}
               />
-              <Legend />
+              <Legend wrapperStyle={{ fontSize: '12px' }} />
               <ReferenceLine y={4} stroke="#f59e0b" strokeDasharray="5 5" label={{ value: '4°C SMS Rule', position: 'insideTopRight', fontSize: 11, fill: '#b45309' }} />
               <ReferenceLine y={0} stroke="#dc2626" strokeDasharray="4 4" label={{ value: '0°C Frost Line', position: 'insideBottomRight', fontSize: 11, fill: '#b91c1c' }} />
-              <Bar dataKey="frostBar" name="HIGH Risk Night" fill="#fecaca" barSize={14} />
+              <Bar dataKey="frostBar" name="HIGH Risk Night" fill="#e11d48" fillOpacity={0.35} barSize={14} />
               <Line type="monotone" dataKey="airMin" name="2m Air Min (°C)" stroke="#64748b" strokeWidth={2} dot={{ r: 2.5 }} />
               <Line type="monotone" dataKey="groundMin" name="Est. Ground/Leaf Min (°C)" stroke="#dc2626" strokeWidth={2.5} dot={{ r: 3 }} />
             </ComposedChart>

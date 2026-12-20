@@ -27,11 +27,12 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
+  const hasFittedRef = useRef(false);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current, {
-      center: [29.45, 75.85],
+      center: [29.2, 75.8],
       zoom: 6,
       scrollWheelZoom: true,
     });
@@ -42,10 +43,18 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    const handleResize = () => {
+      map.invalidateSize();
+    };
+    window.addEventListener('resize', handleResize);
+    setTimeout(() => map.invalidateSize(), 150);
+
     return () => {
+      window.removeEventListener('resize', handleResize);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      hasFittedRef.current = false;
     };
   }, []);
 
@@ -101,6 +110,14 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
       });
       circle.addTo(layer);
     });
+
+    const map = mapRef.current;
+    if (map && farmers.length > 0 && !hasFittedRef.current) {
+      const bounds = L.latLngBounds(farmers.map((f) => [f.lat, f.lon]));
+      map.invalidateSize();
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: 7 });
+      hasFittedRef.current = true;
+    }
   }, [farmers, alerts, reports, onSelectAlert]);
 
   return (
@@ -130,7 +147,7 @@ export default function RiskMap({ farmers, alerts, reports, onSelectAlert }) {
           </span>
         </div>
       </div>
-      <div ref={containerRef} className="w-full h-[460px]" />
+      <div ref={containerRef} className="w-full h-[360px] sm:h-[460px]" />
     </div>
   );
 }
