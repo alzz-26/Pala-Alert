@@ -145,6 +145,29 @@ def verify_twilio_signature(
     return hmac.compare_digest(expected, signature.strip())
 
 
+def sign_call_token(auth_token: str, farmer_id: str, date_str: str, stage: str, call_type: str) -> str:
+    """Create a per-call HMAC-SHA256 webhook capability token for Twilio trial sandboxes."""
+    if not auth_token:
+        return ""
+    msg = f"{farmer_id}|{date_str}|{stage}|{call_type}".encode("utf-8")
+    return hmac.new(auth_token.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:24]
+
+
+def verify_call_token(
+    auth_token: str,
+    farmer_id: str,
+    date_str: str,
+    stage: str,
+    call_type: str,
+    provided_token: str | None,
+) -> bool:
+    """Constant-time verification of the per-call HMAC-SHA256 webhook capability token."""
+    if not auth_token or not provided_token:
+        return False
+    expected = sign_call_token(auth_token, farmer_id, date_str, stage, call_type)
+    return hmac.compare_digest(expected, provided_token.strip())
+
+
 def reconstruct_request_url(event: dict[str, Any]) -> str:
     """Reconstruct exact public HTTPS URL requested by Twilio on API Gateway HTTP API v2."""
     headers = event.get("headers") or {}

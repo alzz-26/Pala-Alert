@@ -329,6 +329,72 @@ class TestSecurityAndHardening(unittest.TestCase):
                 self.assertEqual((kwargs["VoiceId"], kwargs["Engine"], kwargs["LanguageCode"]), ("Kajal", "neural", code))
                 self.assertTrue(s3.put_object.call_args.kwargs["Key"].startswith(f"polly/{lang}_potato_"))
 
+    def test_twilio_trial_per_call_hmac_sig_accepts_valid_and_rejects_forged(self) -> None:
+        auth_token = "trial-auth-token-999"
+        valid_sig = security.sign_call_token(auth_token, "F001", "2023-01-16", "farmer_attempt_1", "frost")
+        with patch.dict(os.environ, {"TWILIO_AUTH_TOKEN": auth_token, "PALA_LOCAL_MODE": "0"}):
+            bad_resp = callback_handler(
+                {
+                    "rawPath": "/prod/api/calls/twiml",
+                    "headers": {},
+                    "body": "CallSid=CA123",
+                    "queryStringParameters": {
+                        "farmerId": "F001",
+                        "date": "2023-01-16",
+                        "stage": "farmer_attempt_1",
+                        "callType": "frost",
+                        "sig": "forged000000",
+                    },
+                    "requestContext": {"http": {"method": "POST"}},
+                },
+                None,
+            )
+            self.assertEqual(bad_resp["statusCode"], 403)
+
+            with patch("lambdas.call_callback.handler.get_repository", return_value=self.repo):
+                ok_resp = callback_handler(
+                    {
+                        "rawPath": "/prod/api/calls/twiml",
+                        "headers": {},
+                        "body": "CallSid=CA123",
+                        "queryStringParameters": {
+                            "farmerId": "F001",
+                            "date": "2023-01-16",
+                            "stage": "farmer_attempt_1",
+                            "callType": "frost",
+                            "sig": valid_sig,
+                        },
+                        "requestContext": {"http": {"method": "POST"}},
+                    },
+                    None,
+                )
+            self.assertEqual(ok_resp["statusCode"], 200)
+            self.assertIn("<Gather", ok_resp["body"])
+            self.assertIn(f"sig={valid_sig}", ok_resp["body"])
+
+    def test_reset_endpoint_requires_admin_and_preserves_farmers(self) -> None:
+        with patch.dict(os.environ, {"ADMIN_API_KEY": "secret-reset", "PALA_LOCAL_MODE": "1"}):
+            unauth = dashboard_handler(
+                {"rawPath": "/api/reset", "headers": {}, "requestContext": {"http": {"method": "POST"}}},
+                None,
+                repo_override=self.repo,
+            )
+            self.assertEqual(unauth["statusCode"], 401)
+            self.assertEqual(len(self.repo.list_alerts()), 1)
+
+            authed = dashboard_handler(
+                {
+                    "rawPath": "/api/reset",
+                    "headers": {"X-Admin-Key": "secret-reset"},
+                    "requestContext": {"http": {"method": "POST"}},
+                },
+                None,
+                repo_override=self.repo,
+            )
+            self.assertEqual(authed["statusCode"], 200)
+            self.assertEqual(len(self.repo.list_alerts()), 0)
+            self.assertEqual(len(self.repo.list_farmers()), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

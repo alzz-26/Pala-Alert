@@ -13,7 +13,12 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.sax.saxutils import escape
 
-from common.security import get_api_base_url, get_twilio_credentials, is_number_allowed_for_twilio
+from common.security import (
+    get_api_base_url,
+    get_twilio_credentials,
+    is_number_allowed_for_twilio,
+    sign_call_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +357,7 @@ def place_outbound_call(
         # signed URL always matches API Gateway's rawQueryString byte-for-byte.
         resolved_farmer_id = farmer_id or (alert_id.split("#", 1)[0] if "#" in alert_id else "")
         resolved_date = date_str or (alert_id.split("#", 1)[1] if "#" in alert_id else "")
+        call_sig = sign_call_token(token, resolved_farmer_id, resolved_date, stage, call_type)
         twiml_query = urlencode(
             {
                 "farmerId": resolved_farmer_id,
@@ -361,6 +367,7 @@ def place_outbound_call(
                 "language": norm_lang,
                 "crop": crop,
                 "village": village,
+                "sig": call_sig,
             }
         )
         twiml_url = f"{api_base}/api/calls/twiml?{twiml_query}"

@@ -21,6 +21,8 @@ from common.security import (
     reconstruct_request_url,
     sanitize_alert,
     sanitize_report,
+    sign_call_token,
+    verify_call_token,
     verify_twilio_signature,
 )
 from common.voice import (
@@ -49,16 +51,39 @@ def _complete_step_function_task(task_token: str, output: dict[str, Any]) -> boo
 
 
 def _check_twilio_webhook_signature(event: dict[str, Any], form_params: dict[str, Any]) -> bool:
-    """Verify X-Twilio-Signature (HMAC-SHA1). Without a Twilio token, only local mode is allowed."""
+    """Verify Twilio webhook authenticity via X-Twilio-Signature (HMAC-SHA1) or per-call HMAC-SHA256 sig.
+
+    Twilio's 75-minute shared-number trial sandbox omits the X-Twilio-Signature header.
+    When X-Twilio-Signature is present, it MUST validate strictly; when omitted, a valid
+    per-call HMAC-SHA256 `sig` token signed with our SSM Twilio Auth Token is required.
+    """
     auth_token = get_twilio_credentials()["authToken"]
     if not auth_token:
         print(f"[twilio-sig] empty auth_token local_mode={os.environ.get('PALA_LOCAL_MODE')}")
         return os.environ.get("PALA_LOCAL_MODE") == "1"
+
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    sig = headers.get("x-twilio-signature", "")
+    sig_header = headers.get("x-twilio-signature", "")
     url = reconstruct_request_url(event)
-    ok = verify_twilio_signature(auth_token=auth_token, full_url=url, post_params=form_params, signature=sig)
-    print(f"[twilio-sig] ok={ok} url={url} param_count={len(form_params)} sig_present={bool(sig)}")
+
+    if sig_header:
+        ok = verify_twilio_signature(
+            auth_token=auth_token,
+            full_url=url,
+            post_params=form_params,
+            signature=sig_header,
+        )
+        print(f"[twilio-sig] mode=header ok={ok} url={url} param_count={len(form_params)}")
+        return ok
+
+    query = event.get("queryStringParameters") or {}
+    call_sig = query.get("sig", "")
+    farmer_id = query.get("farmerId", "")
+    date_str = query.get("date", "")
+    stage = query.get("stage", "farmer_attempt_1")
+    call_type = query.get("callType", "frost")
+    ok = verify_call_token(auth_token, farmer_id, date_str, stage, call_type, call_sig)
+    print(f"[twilio-sig] mode=call_token ok={ok} farmer={farmer_id} stage={stage} call_sig_present={bool(call_sig)}")
     return ok
 
 
@@ -103,17 +128,19 @@ def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
     api_base = get_api_base_url()
     resolved_farmer = farmer_id or (alert_id.split("#", 1)[0] if "#" in alert_id else "")
     resolved_date = date_str or (alert_id.split("#", 1)[1] if "#" in alert_id else "")
-    dtmf_query = urlencode(
-        {
-            "farmerId": resolved_farmer,
-            "date": resolved_date,
-            "stage": stage,
-            "callType": call_type,
-            "language": language,
-            "village": village,
-        }
-    )
-    dtmf_url = f"{api_base}/api/calls/dtmf?{dtmf_query}"
+    auth_token = get_twilio_credentials().get("authToken", "")
+    dtmf_sig = sign_call_token(auth_token, resolved_farmer, resolved_date, stage, call_type)
+    dtmf_params: dict[str, str] = {
+        "farmerId": resolved_farmer,
+        "date": resolved_date,
+        "stage": stage,
+        "callType": call_type,
+        "language": language,
+        "village": village,
+    }
+    if dtmf_sig:
+        dtmf_params["sig"] = dtmf_sig
+    dtmf_url = f"{api_base}/api/calls/dtmf?{urlencode(dtmf_params)}"
     xml_body = build_twiml_response(
         dtmf_action_url=dtmf_url,
         script_text=script_text,
