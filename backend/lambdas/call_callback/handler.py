@@ -11,6 +11,7 @@ from common.db import get_repository
 from common.http_utils import json_response, parse_form_or_json, xml_response
 from common.security import (
     admin_key_required,
+    get_api_base_url,
     get_twilio_credentials,
     is_admin_authenticated,
     reconstruct_request_url,
@@ -84,7 +85,7 @@ def handle_twiml(query: dict[str, Any], repo: Any = None) -> dict[str, Any]:
     if not audio_url or call_type == "checkin":
         audio_url, _ = resolve_audio_clip(language=language, clip_key=clip_key, script_text=script_text)
 
-    api_base = os.environ.get("PUBLIC_API_BASE_URL", "").rstrip("/")
+    api_base = get_api_base_url()
     dtmf_query = urlencode(
         {
             "alertId": alert_id,

@@ -48,6 +48,7 @@ Globals:
         ADMIN_API_KEY: !Ref AdminApiKey
         TWILIO_SSM_PARAMETER: !Ref TwilioSsmParameter
         TWILIO_ALLOWED_NUMBERS: !Ref TwilioAllowedNumbers
+        API_BASE_URL_SSM_PARAM: !Sub "/${AWS::StackName}/api-base-url"
         DEFAULT_WAIT_SECONDS: !Ref DefaultWaitSeconds
 
 Resources:
@@ -128,6 +129,14 @@ Resources:
         AllowHeaders: ["Content-Type", "Authorization", "X-Admin-Key"]
         AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
 
+  ApiBaseUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${AWS::StackName}/api-base-url"
+      Type: String
+      Value: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+      Description: Public API Gateway base URL for Twilio DTMF callbacks (avoids Lambda<->API circular dependency).
+
   # -------------------------
   # Step Functions Escalation Ladder
   # -------------------------
@@ -156,14 +165,17 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
-          STATE_MACHINE_ARN: !Ref EscalationStateMachine
+          STATE_MACHINE_ARN: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-escalation"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref FarmersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref AlertsTable
-        - StepFunctionsExecutionPolicy:
-            StateMachineName: !GetAtt EscalationStateMachine.Name
+        - Statement:
+            - Effect: Allow
+              Action:
+                - states:StartExecution
+              Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-escalation"
       Events:
         EveningSchedule:
           Type: ScheduleV2
@@ -184,9 +196,6 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: lambdas.place_call.handler.lambda_handler
-      Environment:
-        Variables:
-          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AlertsTable
@@ -201,7 +210,9 @@ Resources:
             - Effect: Allow
               Action:
                 - ssm:GetParameter
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/api-base-url"
             - Effect: Allow
               Action:
                 - kms:Decrypt
@@ -214,9 +225,6 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: lambdas.call_callback.handler.lambda_handler
-      Environment:
-        Variables:
-          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AlertsTable
@@ -229,12 +237,14 @@ Resources:
               Action:
                 - states:SendTaskSuccess
                 - states:SendTaskFailure
-              Resource: !Ref EscalationStateMachine
+              Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-escalation"
         - Statement:
             - Effect: Allow
               Action:
                 - ssm:GetParameter
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/api-base-url"
             - Effect: Allow
               Action:
                 - kms:Decrypt
@@ -268,9 +278,6 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: lambdas.morning_checkin.handler.lambda_handler
-      Environment:
-        Variables:
-          PUBLIC_API_BASE_URL: !Sub "https://${PalaAlertApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref FarmersTable
@@ -289,7 +296,9 @@ Resources:
             - Effect: Allow
               Action:
                 - ssm:GetParameter
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TwilioSsmParameter}"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/api-base-url"
             - Effect: Allow
               Action:
                 - kms:Decrypt
@@ -319,7 +328,7 @@ Resources:
       Handler: lambdas.dashboard_api.handler.lambda_handler
       Environment:
         Variables:
-          STATE_MACHINE_ARN: !Ref EscalationStateMachine
+          STATE_MACHINE_ARN: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-escalation"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref FarmersTable

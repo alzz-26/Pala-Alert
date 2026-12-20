@@ -1,2 +1,2 @@
-boto3>=1.35.0
-pytest>=8.3.0
+# AWS Lambda Python 3.11 runtime includes boto3 and botocore natively;
+# keeping runtime dependencies minimal shrinks the deployment zip from ~20 MB to <150 KB.

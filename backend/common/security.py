@@ -13,6 +13,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 _twilio_ssm_cache: dict[str, str] | None = None
+_api_base_url_cache: str | None = None
 
 
 def get_admin_api_key() -> str:
@@ -204,3 +205,25 @@ def get_twilio_credentials() -> dict[str, str]:
             logger.exception("Could not load Twilio credentials from SSM parameter %s", param_name)
             return {"accountSid": "", "authToken": "", "fromNumber": ""}
     return dict(_twilio_ssm_cache)
+
+
+def get_api_base_url() -> str:
+    """Return the public API Gateway base URL from env or SSM String parameter (cached)."""
+    global _api_base_url_cache
+    direct = os.environ.get("PUBLIC_API_BASE_URL", "").strip().rstrip("/")
+    if direct:
+        return direct
+    if _api_base_url_cache is not None:
+        return _api_base_url_cache
+    param_name = os.environ.get("API_BASE_URL_SSM_PARAM", "").strip()
+    if not param_name or _is_local_mode():
+        return ""
+    try:
+        import boto3
+
+        resp = boto3.client("ssm").get_parameter(Name=param_name, WithDecryption=False)
+        _api_base_url_cache = str(resp["Parameter"]["Value"]).strip().rstrip("/")
+        return _api_base_url_cache
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not load API base URL from SSM parameter %s", param_name)
+        return ""
