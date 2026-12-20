@@ -7,6 +7,8 @@ venv/
 .pytest_cache/
 
 # Node / React
+node_modules/
+dist/
 frontend/node_modules/
 frontend/dist/
 frontend/.env

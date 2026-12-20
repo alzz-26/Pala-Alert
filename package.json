@@ -1,0 +1,10 @@
+{
+  "name": "pala-alert",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix frontend ci --no-audit --no-fund",
+    "dev": "npm --prefix frontend run dev",
+    "build": "node -e \"const {execSync}=require('child_process'),fs=require('fs');execSync('npm --prefix frontend run build',{stdio:'inherit'});fs.rmSync('dist',{recursive:true,force:true});fs.cpSync('frontend/dist','dist',{recursive:true});\"",
+    "preview": "npm --prefix frontend run preview"
+  }
+}
